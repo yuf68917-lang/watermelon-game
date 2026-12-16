@@ -1,5 +1,5 @@
 // 合成大西瓜 service worker：离线可玩，联网时后台更新
-var CACHE = "watermelon-pwa-v1";
+var CACHE = "watermelon-pwa-v2";
 var CORE = ["./", "./index.html", "./manifest.json", "./cover.svg"];
 
 self.addEventListener("install", function (event) {
