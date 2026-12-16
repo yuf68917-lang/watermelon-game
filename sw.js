@@ -1,5 +1,5 @@
-// 合成大西瓜 service worker：离线可玩，联网时后台更新
-var CACHE = "watermelon-pwa-v4";
+// 合成大西瓜 service worker：联网先拿新版，离线才用缓存
+var CACHE = "watermelon-pwa-v5";
 var CORE = ["./", "./index.html", "./manifest.json", "./cover.svg"];
 
 self.addEventListener("install", function (event) {
@@ -24,16 +24,16 @@ self.addEventListener("fetch", function (event) {
   if (req.method !== "GET") return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // 排行榜等跨域请求直连网络
+  // network-first：联网时先取最新版（绕过 HTTP 缓存），失败/离线才用缓存
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then(function (cached) {
-      var network = fetch(req).then(function (res) {
-        if (res && res.ok) {
-          var copy = res.clone();
-          caches.open(CACHE).then(function (cache) { cache.put(req, copy); });
-        }
-        return res;
-      }).catch(function () { return cached; });
-      return cached || network;
+    fetch(req, { cache: "no-cache" }).then(function (res) {
+      if (res && res.ok) {
+        var copy = res.clone();
+        caches.open(CACHE).then(function (cache) { cache.put(req, copy); });
+      }
+      return res;
+    }).catch(function () {
+      return caches.match(req, { ignoreSearch: true });
     })
   );
 });
