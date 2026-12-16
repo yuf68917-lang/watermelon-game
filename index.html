@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🍉%3C/text%3E%3C/svg%3E" />
 <title>合成大西瓜</title>
@@ -25,6 +25,9 @@
 <meta name="apple-mobile-web-app-title" content="合成大西瓜" />
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* 禁用双击缩放：快速连点水果不放大页面 */
+  html,body,button,input{ touch-action:manipulation; }
+  html,body{ -webkit-text-size-adjust:100%; }
   :root{
     --bg:#c9ecd6; --bg-dot:#b4dfc2; --card:#ffffff; --ink:#173d27; --muted:#4d7260;
     --accent:#1f9d55; --accent-ink:#ffffff; --line:#9fd3ae; --shadow:0 10px 28px rgba(23,80,45,.18);
@@ -111,8 +114,9 @@
   }
   .overlay.show{ display:flex; }
   .overlay .card{
-    background:var(--card); color:var(--ink); border-radius:22px; padding:26px 30px 22px;
-    box-shadow:var(--shadow); display:flex; flex-direction:column; align-items:center; gap:6px; max-width:86%;
+    background:var(--card); color:var(--ink); border-radius:22px; padding:26px 22px 22px;
+    box-shadow:var(--shadow); display:flex; flex-direction:column; align-items:center; gap:6px;
+    width:100%; max-width:340px;
   }
   .overlay h2{ margin:0; font-size:30px; font-weight:800; }
   .overlay .sub{ color:var(--muted); font-size:14px; margin:0; }
@@ -180,9 +184,9 @@
   .lb-list .fruit{ color:var(--muted); font-size:13px; }
   .lb-list .pts{ font-weight:800; font-variant-numeric:tabular-nums; }
   .lb-empty,.lb-msg{ color:var(--muted); font-weight:600; font-size:14px; }
-  .name-row{ display:flex; gap:8px; margin:10px 0 4px; }
-  .name-row input{ flex:1; min-width:0; font-size:17px; padding:11px 12px; border:2px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); }
-  .name-row button{ font-size:16px; font-weight:800; padding:11px 16px; border:0; border-radius:14px; background:var(--accent); color:var(--accent-ink); cursor:pointer; }
+  .name-row{ display:flex; gap:8px; margin:10px 0 4px; width:100%; }
+  .name-row input{ flex:1 1 auto; width:0; min-width:0; font-size:17px; padding:11px 12px; border:2px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); font-family:inherit; }
+  .name-row button{ flex:none; white-space:nowrap; font-size:16px; font-weight:800; padding:11px 16px; border:0; border-radius:14px; background:var(--accent); color:var(--accent-ink); cursor:pointer; font-family:inherit; }
   .name-row button:disabled{ opacity:.55; }
 </style>
 </head>
@@ -241,19 +245,17 @@ var DROP_Y = 62;                       // 投放高度
 var DANGER_Y = 118;                    // 警戒线
 var FRUITS = [
   { name:"葡萄",     r:16,  body:"#8e5bb5", dark:"#6d3f96", light:"#c39ae0" },
-  { name:"樱桃",     r:24,  body:"#e23b4e", dark:"#b81f36", light:"#ff8b99" },
-  { name:"橘子",     r:32,  body:"#f68b1f", dark:"#d96c08", light:"#ffb45e" },
-  { name:"柠檬",     r:40,  body:"#f7d117", dark:"#d9ae06", light:"#ffe97a" },
-  { name:"猕猴桃",   r:50,  body:"#8bc34a", dark:"#5e8f2e", light:"#c5e1a5" },
-  { name:"番茄",     r:60,  body:"#ef4b3a", dark:"#c93222", light:"#ff8a75" },
-  { name:"桃子",     r:72,  body:"#ffb3c1", dark:"#f2798f", light:"#ffd6de" },
-  { name:"菠萝",     r:86,  body:"#f9c74f", dark:"#dd9b1d", light:"#ffe29a" },
-  { name:"椰子",     r:100, body:"#9c6b4a", dark:"#6f4630", light:"#c69a76" },
-  { name:"半个西瓜", r:116, body:"#43a047", dark:"#2e7d32", light:"#81c784" },
+  { name:"樱桃",     r:22,  body:"#e23b4e", dark:"#b81f36", light:"#ff8b99" },
+  { name:"橘子",     r:29,  body:"#f68b1f", dark:"#d96c08", light:"#ffb45e" },
+  { name:"柠檬",     r:38,  body:"#f7d117", dark:"#d9ae06", light:"#ffe97a" },
+  { name:"桃子",     r:50,  body:"#ffb3c1", dark:"#f2798f", light:"#ffd6de" },
+  { name:"菠萝",     r:65,  body:"#f9c74f", dark:"#dd9b1d", light:"#ffe29a" },
+  { name:"椰子",     r:84,  body:"#9c6b4a", dark:"#6f4630", light:"#c69a76" },
+  { name:"半个西瓜", r:108, body:"#43a047", dark:"#2e7d32", light:"#81c784" },
   { name:"大西瓜",   r:134, body:"#2f9e44", dark:"#1b6e2e", light:"#69c47c" }
 ];
 var MAX_LEVEL = FRUITS.length - 1;
-var MERGE_SCORE = [2,4,8,14,22,32,44,58,74,92,160]; // 合成到该等级的得分（下标=新等级）
+var MERGE_SCORE = [2,4,8,14,24,38,56,80,160]; // 合成到该等级的得分（下标=新等级）
 var DROP_WEIGHTS = [30,30,20,12,8];    // 只投放前 5 种
 
 /* ---------- 状态 ---------- */
@@ -356,25 +358,7 @@ function drawFruit(c, x, y, level, angle, scale){
       c.beginPath(); c.arc(Math.cos(a)*d, Math.sin(a)*d, Math.max(1.2,r*0.035), 0, Math.PI*2); c.fill();
     }
     c.globalAlpha = 1;
-  } else if (level === 4){ // 猕猴桃切面
-    c.fillStyle = "#e8f5d8";
-    c.beginPath(); c.arc(0,0,r*0.42,0,Math.PI*2); c.fill();
-    c.strokeStyle = "#5e8f2e"; c.lineWidth = Math.max(1.5,r*0.03);
-    for (var k=0;k<18;k++){
-      var ang = k/18*Math.PI*2;
-      c.beginPath();
-      c.moveTo(Math.cos(ang)*r*0.44, Math.sin(ang)*r*0.44);
-      c.lineTo(Math.cos(ang)*r*0.72, Math.sin(ang)*r*0.72);
-      c.stroke();
-    }
-    c.fillStyle = "#33402a";
-    for (var s=0;s<18;s++){
-      var sa = s/18*Math.PI*2 + 0.17;
-      c.beginPath(); c.ellipse(Math.cos(sa)*r*0.58, Math.sin(sa)*r*0.58, r*0.028, r*0.05, sa, 0, Math.PI*2); c.fill();
-    }
-    c.strokeStyle = "#7a5a3a"; c.lineWidth = r*0.09;
-    c.beginPath(); c.arc(0,0,r*0.95,0,Math.PI*2); c.stroke();
-  } else if (level === 6){ // 桃子沟
+  } else if (level === 4){ // 桃子沟
     c.strokeStyle = f.dark; c.lineWidth = Math.max(2,r*0.04); c.globalAlpha = 0.65;
     c.beginPath(); c.moveTo(0,-r*0.95);
     c.quadraticCurveTo(r*0.34,-r*0.1, 0, r*0.8); c.stroke();
@@ -382,7 +366,7 @@ function drawFruit(c, x, y, level, angle, scale){
     var grad = c.createRadialGradient(-r*0.4,-r*0.4,r*0.1, 0,0,r*1.15);
     grad.addColorStop(0,"rgba(255,255,255,0.35)"); grad.addColorStop(1,"rgba(242,121,143,0.25)");
     c.fillStyle = grad; c.fillRect(-r,-r,r*2,r*2);
-  } else if (level === 7){ // 菠萝格纹
+  } else if (level === 5){ // 菠萝格纹
     c.strokeStyle = f.dark; c.lineWidth = Math.max(1.6,r*0.032); c.globalAlpha = 0.55;
     var step = r*0.34, t;
     for (t=-3;t<=3;t++){
@@ -390,7 +374,7 @@ function drawFruit(c, x, y, level, angle, scale){
       c.beginPath(); c.moveTo(t*step+r, -r); c.lineTo(t*step-r, r); c.stroke();
     }
     c.globalAlpha = 1;
-  } else if (level === 8){ // 椰子纤维
+  } else if (level === 6){ // 椰子纤维
     c.strokeStyle = f.dark; c.lineWidth = Math.max(1.6,r*0.03); c.globalAlpha = 0.4;
     for (var m=-2;m<=2;m++){
       c.beginPath(); c.moveTo(m*r*0.36,-r);
@@ -401,7 +385,7 @@ function drawFruit(c, x, y, level, angle, scale){
     [[-0.2,-0.52],[0.2,-0.52],[0,-0.34]].forEach(function(p){
       c.beginPath(); c.arc(p[0]*r,p[1]*r,r*0.075,0,Math.PI*2); c.fill();
     });
-  } else if (level === 9){ // 半个西瓜：红瓤
+  } else if (level === 7){ // 半个西瓜：红瓤
     c.fillStyle = "#f4f9e8";
     c.beginPath(); c.arc(0,0,r*0.9,0,Math.PI*2); c.fill();
     c.fillStyle = "#ef476f";
@@ -413,7 +397,7 @@ function drawFruit(c, x, y, level, angle, scale){
       if (Math.abs(sx) < r*0.34 && Math.abs(sy) < r*0.3) continue; // 给脸留位置
       c.beginPath(); c.ellipse(sx,sy,r*0.03,r*0.052,qa,0,Math.PI*2); c.fill();
     }
-  } else if (level === 10){ // 大西瓜条纹
+  } else if (level === 8){ // 大西瓜条纹
     c.strokeStyle = f.dark; c.lineWidth = r*0.13; c.globalAlpha = 0.75; c.lineCap = "round";
     for (var w=-2;w<=2;w++){
       c.beginPath();
@@ -442,7 +426,7 @@ function drawFruit(c, x, y, level, angle, scale){
     c.lineWidth = Math.max(1.4,r*0.03); c.strokeStyle = "#237a38"; c.stroke();
     c.restore();
   }
-  if (level === 0 || level === 2 || level === 3 || level === 6){
+  if (level === 0 || level === 2 || level === 3 || level === 4){
     c.strokeStyle = "#6f4630"; c.lineWidth = Math.max(2,r*0.06); c.lineCap="round";
     c.beginPath(); c.moveTo(0,-r*0.92); c.quadraticCurveTo(r*0.06,-r*1.1, r*0.16,-r*1.16); c.stroke();
     leaf(r*0.1, -r*1.08, 0.85, -0.25);
@@ -451,20 +435,7 @@ function drawFruit(c, x, y, level, angle, scale){
     c.beginPath(); c.moveTo(0,-r*0.85);
     c.quadraticCurveTo(r*0.5,-r*1.45, r*0.95,-r*1.5); c.stroke();
     leaf(r*0.72, -r*1.48, 0.8, 0.15);
-  } else if (level === 5){ // 番茄萼
-    c.fillStyle = "#37b24d"; c.strokeStyle = "#237a38"; c.lineWidth = Math.max(1.5,r*0.03);
-    c.beginPath();
-    for (var n=0;n<6;n++){
-      var na = n/6*Math.PI*2 - Math.PI/2;
-      var nx = Math.cos(na)*r*0.42, ny = -r*0.82 + Math.sin(na)*r*0.16;
-      if (n===0) c.moveTo(nx,ny); else c.lineTo(nx,ny);
-      var ma = na + Math.PI/6;
-      c.lineTo(Math.cos(ma)*r*0.16, -r*0.82 + Math.sin(ma)*r*0.07);
-    }
-    c.closePath(); c.fill(); c.stroke();
-    c.strokeStyle = "#237a38"; c.lineWidth = Math.max(2,r*0.055); c.lineCap="round";
-    c.beginPath(); c.moveTo(0,-r*0.86); c.lineTo(r*0.05,-r*1.08); c.stroke();
-  } else if (level === 7){ // 菠萝冠
+  } else if (level === 5){ // 菠萝冠
     c.fillStyle = "#2f9e44"; c.strokeStyle = "#1b6e2e"; c.lineWidth = Math.max(1.5,r*0.028);
     [-0.5,-0.25,0,0.25,0.5].forEach(function(off, idx){
       var hgt = r*(idx===2 ? 0.62 : 0.48);
@@ -474,7 +445,7 @@ function drawFruit(c, x, y, level, angle, scale){
       c.quadraticCurveTo(off*r + r*0.16, -r*0.86 - hgt*0.45, off*r + r*0.11, -r*0.86);
       c.closePath(); c.fill(); c.stroke();
     });
-  } else if (level === 10){
+  } else if (level === 8){
     c.strokeStyle = "#5e8f2e"; c.lineWidth = Math.max(2.5,r*0.045); c.lineCap="round";
     c.beginPath(); c.moveTo(0,-r*0.96);
     c.bezierCurveTo(r*0.2,-r*1.18, r*0.42,-r*1.05, r*0.4,-r*0.92);
@@ -489,10 +460,10 @@ function drawFruit(c, x, y, level, angle, scale){
 function drawFace(c, r, level){
   if (r < 13) return;
   var eyeY = -r*0.08, eyeDX = r*0.34, eyeR = Math.max(1.8, r*0.075);
-  var ink = (level === 9) ? "#5c1224" : "#33302b";
+  var ink = (level === 7) ? "#5c1224" : "#33302b";
   c.fillStyle = ink;
   // 眼睛（大西瓜眯眯眼）
-  if (level === 10){
+  if (level === 8){
     c.strokeStyle = ink; c.lineWidth = Math.max(2.4, r*0.045); c.lineCap = "round";
     [-1,1].forEach(function(s){
       c.beginPath();
@@ -516,7 +487,7 @@ function drawFace(c, r, level){
   });
   // 嘴
   c.strokeStyle = ink; c.lineWidth = Math.max(1.8, r*0.04); c.lineCap = "round";
-  if (level === 10){
+  if (level === 8){
     c.fillStyle = "#7a1f2b";
     c.beginPath(); c.arc(0, r*0.16, r*0.16, 0.15*Math.PI, 0.85*Math.PI); c.closePath(); c.fill();
     c.fillStyle = "#ff8fa3";
@@ -607,7 +578,7 @@ function burst(x, y, level, big){
 /* ---------- 大招特效：烟花 + 画面抖动 + 连击 ---------- */
 var FIREWORK_COLORS = ["#ffd93d","#ff6b9d","#4ecdc4","#ff8c42","#a78bfa","#69db7c","#ffffff"];
 function launchFireworks(level){
-  var count = level >= 10 ? 7 : level === 9 ? 5 : 3;
+  var count = level >= 8 ? 7 : level === 7 ? 5 : 3;
   for (var i=0;i<count;i++){
     rockets.push({
       x: 45 + Math.random()*(W-90), y: H-8,
@@ -616,7 +587,7 @@ function launchFireworks(level){
       delay: i*0.13, color: FIREWORK_COLORS[i % FIREWORK_COLORS.length]
     });
   }
-  bigFlash = Math.max(bigFlash, level >= 10 ? 0.32 : 0.2);
+  bigFlash = Math.max(bigFlash, level >= 8 ? 0.32 : 0.2);
 }
 function explodeRocket(rk){
   var n = 44;
@@ -671,13 +642,13 @@ function mergePair(a, b){
     nf.popKind = "merge"; nf.popAt = now();   // 合成放大动画
     nf.angle = (a.angle+b.angle)/2;
     score += MERGE_SCORE[nl];
-    burst(mx, my, nl, nl >= 9);
-    floaters.push({x:mx, y:my - FRUITS[nl].r - 6, text:"+"+MERGE_SCORE[nl], life:1.2, age:0, big:nl>=8});
+    burst(mx, my, nl, nl >= 7);
+    floaters.push({x:mx, y:my - FRUITS[nl].r - 6, text:"+"+MERGE_SCORE[nl], life:1.2, age:0, big:nl>=6});
     popSound(nl);
-    if (nl >= 8){                        // 椰子/半个西瓜/大西瓜：大招特效
+    if (nl >= 6){                        // 椰子/半个西瓜/大西瓜：大招特效
       launchFireworks(nl);
       screenShake();
-      shake = Math.max(shake, nl >= 10 ? 14 : nl === 9 ? 11 : 9);
+      shake = Math.max(shake, nl >= 8 ? 14 : nl === 7 ? 11 : 9);
     }
     if (nl === MAX_LEVEL && !celebrated){
       celebrated = true;
@@ -1065,6 +1036,13 @@ canvas.addEventListener("pointerup", function(e){
 });
 canvas.addEventListener("pointercancel", function(){ pointerDown = false; });
 canvas.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+/* 禁用双击/双指缩放（iOS Safari 不认 user-scalable=no，靠事件拦截） */
+document.addEventListener("dblclick", function(e){ e.preventDefault(); }, { passive:false });
+document.addEventListener("gesturestart", function(e){ e.preventDefault(); }, { passive:false });
+document.addEventListener("gesturechange", function(e){ e.preventDefault(); }, { passive:false });
+document.addEventListener("touchmove", function(e){
+  if (e.touches && e.touches.length > 1) e.preventDefault();
+}, { passive:false });
 
 /* 没有 PointerEvent 的旧 WebView：用触摸/鼠标事件兜底 */
 if (!window.PointerEvent){
