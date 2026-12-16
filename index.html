@@ -212,6 +212,9 @@
 <script>
 (function(){
 "use strict";
+/* 脚本能跑就立刻移除文件版提示卡（网页链接版微信里脚本正常，不应出现） */
+var nojsHint = document.getElementById("nojsHint");
+if (nojsHint && nojsHint.parentNode) nojsHint.parentNode.removeChild(nojsHint);
 /* ---------- 配置 ---------- */
 var W = 420, H = 640;                 // 逻辑坐标
 var DROP_Y = 62;                       // 投放高度
@@ -920,8 +923,6 @@ window.addEventListener("resize", drawEvo);
 /* 首帧同步画出来：即使 rAF 被 WebView 暂停，水果也立刻可见；
    画成功才移除「脚本被拦」提示卡，启动中途报错则提示卡保留 */
 render(performance.now());
-var nojsHint = document.getElementById("nojsHint");
-if (nojsHint && nojsHint.parentNode) nojsHint.parentNode.removeChild(nojsHint);
 requestAnimationFrame(function(t){ lastT = t; requestAnimationFrame(loop); });
 /* rAF 一直不触发（部分 WebView 会暂停它）时，改用定时器驱动 */
 setTimeout(function(){
