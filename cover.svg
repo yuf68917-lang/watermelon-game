@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+  <rect width="600" height="600" fill="#c9ecd6"/>
+  <circle cx="300" cy="320" r="190" fill="#2f9e44"/>
+  <path d="M300 130 q-40 190 0 380 q-90-40-110-190 q20-150 110-190z" fill="#1b6e2e"/>
+  <path d="M300 130 q40 190 0 380 q90-40 110-190 q-20-150-110-190z" fill="#1b6e2e"/>
+  <path d="M300 128 q6-34 34-44" stroke="#14532d" stroke-width="14" fill="none" stroke-linecap="round"/>
+  <circle cx="238" cy="300" r="17" fill="#173d27"/>
+  <circle cx="362" cy="300" r="17" fill="#173d27"/>
+  <path d="M252 372 q48 42 96 0" stroke="#173d27" stroke-width="13" fill="none" stroke-linecap="round"/>
+  <text x="300" y="72" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="54" font-weight="800" fill="#14532d">合成大西瓜</text>
+</svg>
