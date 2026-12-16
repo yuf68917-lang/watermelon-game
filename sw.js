@@ -1,5 +1,5 @@
 // 合成大西瓜 service worker：联网先拿新版，离线才用缓存
-var CACHE = "watermelon-pwa-v5";
+var CACHE = "watermelon-pwa-v6";
 var CORE = ["./", "./index.html", "./manifest.json", "./cover.svg"];
 
 self.addEventListener("install", function (event) {
