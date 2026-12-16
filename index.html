@@ -1199,8 +1199,16 @@ submitBtn.addEventListener("click", function(){
 </script>
 <script>
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  // 新 SW 接管后自动刷新一次，立刻用上新版（首次安装不刷新）
+  var hadController = !!navigator.serviceWorker.controller;
+  var reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", function () {
+    if (hadController && !reloaded) { reloaded = true; location.reload(); }
+  });
   window.addEventListener("load", function () {
-    navigator.serviceWorker.register("./sw.js").catch(function () {});
+    navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+      .then(function (reg) { return reg.update(); })
+      .catch(function () {});
   });
 }
 </script>
