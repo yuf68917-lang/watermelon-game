@@ -52,6 +52,20 @@
     width: clamp(288px, min(94vw, 450px, calc((100dvh - 228px) * 0.65625)), 450px);
     margin:0 auto; display:flex; flex-direction:column; align-items:center; gap:10px;
   }
+  /* 大招特效：合成大水果时整个画面轻微抖动 */
+  .wrap.screen-shake{ animation:screen-shake .45s ease-in-out; }
+  @keyframes screen-shake{
+    0%,100%{ transform:translate(0,0) rotate(0deg); }
+    15%{ transform:translate(-5px,2px) rotate(-.4deg); }
+    30%{ transform:translate(5px,-3px) rotate(.4deg); }
+    45%{ transform:translate(-4px,-2px) rotate(-.3deg); }
+    60%{ transform:translate(4px,3px) rotate(.3deg); }
+    75%{ transform:translate(-2px,1px) rotate(-.15deg); }
+    90%{ transform:translate(2px,-1px) rotate(.1deg); }
+  }
+  @media (prefers-reduced-motion: reduce){
+    .wrap.screen-shake{ animation:none; }
+  }
 
   .topbar{ width:100%; display:flex; align-items:stretch; gap:8px; }
   .stat{
@@ -173,7 +187,7 @@
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap" id="wrap">
   <div class="topbar">
     <div class="stat"><span class="label">分数</span><span class="value" id="score">0</span></div>
     <div class="stat best"><span class="label">最高</span><span class="value" id="best">0</span></div>
@@ -250,7 +264,9 @@ var bestEl = document.getElementById("best");
 var overlay = document.getElementById("overlay");
 var toast = document.getElementById("toast");
 
-var fruits = [], particles = [], floaters = [];
+var fruits = [], particles = [], floaters = [], rockets = [], sparks = [];
+var comboCount = 0, comboUntil = 0, comboFx = null, bigFlash = 0;
+var COMBO_WINDOW = 1800;               // 连击窗口（毫秒）
 var score = 0, best = 0, maxLevelReached = 0;
 try{ best = parseInt(localStorage.getItem("wm-best")||"0",10)||0; }catch(e){}
 var currentLevel = randomDropLevel();
@@ -588,15 +604,65 @@ function burst(x, y, level, big){
     });
   }
 }
+/* ---------- 大招特效：烟花 + 画面抖动 + 连击 ---------- */
+var FIREWORK_COLORS = ["#ffd93d","#ff6b9d","#4ecdc4","#ff8c42","#a78bfa","#69db7c","#ffffff"];
+function launchFireworks(level){
+  var count = level >= 10 ? 7 : level === 9 ? 5 : 3;
+  for (var i=0;i<count;i++){
+    rockets.push({
+      x: 45 + Math.random()*(W-90), y: H-8,
+      vy: -(540 + Math.random()*240),
+      targetY: 85 + Math.random()*230,
+      delay: i*0.13, color: FIREWORK_COLORS[i % FIREWORK_COLORS.length]
+    });
+  }
+  bigFlash = Math.max(bigFlash, level >= 10 ? 0.32 : 0.2);
+}
+function explodeRocket(rk){
+  var n = 44;
+  for (var i=0;i<n;i++){
+    var a = (i/n)*Math.PI*2 + Math.random()*0.18;
+    var sp = 95 + Math.random()*215;
+    sparks.push({
+      x:rk.x, y:rk.y, px:rk.x, py:rk.y,
+      vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+      life:1, decay:0.75 + Math.random()*0.55,
+      color: Math.random() < 0.22 ? "#ffffff" : rk.color,
+      phase: Math.random()*Math.PI*2, w: 2 + Math.random()*1.8
+    });
+  }
+}
+function screenShake(){
+  var wrap = document.getElementById("wrap");
+  if (!wrap) return;
+  wrap.classList.remove("screen-shake");
+  void wrap.offsetWidth;               // 重启动画
+  wrap.classList.add("screen-shake");
+  setTimeout(function(){ wrap.classList.remove("screen-shake"); }, 480);
+  try{ if (navigator.vibrate) navigator.vibrate(35); }catch(e){}
+}
+function registerCombo(){
+  var t = now();
+  comboCount = (t <= comboUntil) ? comboCount + 1 : 1;
+  comboUntil = t + COMBO_WINDOW;
+  if (comboCount >= 2){
+    comboFx = { count: comboCount, born: t, until: comboUntil };
+    beep(560 + Math.min(comboCount,10)*70, 0.14, "triangle", 0.13,
+         840 + Math.min(comboCount,10)*90);
+  }
+}
 function mergePair(a, b){
   a.dead = true; b.dead = true;
   var mx = (a.x+b.x)/2, my = (a.y+b.y)/2;
   var mvx = (a.vx+b.vx)/2, mvy = (a.vy+b.vy)/2;
+  registerCombo();
   if (a.level >= MAX_LEVEL){
     score += 300;
     burst(mx, my, MAX_LEVEL, true);
+    launchFireworks(MAX_LEVEL);
+    screenShake();
     floaters.push({x:mx, y:my-40, text:"+300", life:1.2, age:0, big:true});
-    shake = Math.max(shake, 7);
+    shake = Math.max(shake, 14);
     beep(520,0.35,"sine",0.18,1040);
     setTimeout(function(){ beep(780,0.3,"sine",0.14,1560); }, 110);
   } else {
@@ -608,7 +674,11 @@ function mergePair(a, b){
     burst(mx, my, nl, nl >= 9);
     floaters.push({x:mx, y:my - FRUITS[nl].r - 6, text:"+"+MERGE_SCORE[nl], life:1.2, age:0, big:nl>=8});
     popSound(nl);
-    if (nl >= 8) shake = Math.max(shake, nl - 6);
+    if (nl >= 8){                        // 椰子/半个西瓜/大西瓜：大招特效
+      launchFireworks(nl);
+      screenShake();
+      shake = Math.max(shake, nl >= 10 ? 14 : nl === 9 ? 11 : 9);
+    }
     if (nl === MAX_LEVEL && !celebrated){
       celebrated = true;
       toast.classList.add("show");
@@ -730,7 +800,8 @@ function endGame(){
   setTimeout(function(){ beep(330,0.35,"triangle",0.14,262); }, 220);
 }
 function restart(){
-  fruits = []; particles = []; floaters = [];
+  fruits = []; particles = []; floaters = []; rockets = []; sparks = [];
+  comboCount = 0; comboUntil = 0; comboFx = null; bigFlash = 0;
   score = 0; maxLevelReached = 0; dangerTime = 0; dangerNear = 0;
   gameOver = false; celebrated = false; shake = 0;
   currentLevel = randomDropLevel();
@@ -840,6 +911,65 @@ function render(t){
     ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(0.1, pt.r*pt.life + 0.6), 0, Math.PI*2); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  // 大招闪光
+  if (bigFlash > 0.01){
+    ctx.fillStyle = "rgba(255,240,190," + bigFlash.toFixed(3) + ")";
+    ctx.fillRect(-12,-12,W+24,H+24);
+  }
+  // 烟花：上升的火箭 + 爆开的火花（叠加发光）
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineCap = "round";
+  for (var rk2=0; rk2<rockets.length; rk2++){
+    var rkt = rockets[rk2];
+    if (rkt.delay > 0) continue;
+    ctx.strokeStyle = rkt.color; ctx.globalAlpha = 0.9; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(rkt.x, rkt.y + 16); ctx.lineTo(rkt.x, rkt.y); ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(rkt.x, rkt.y, 3, 0, Math.PI*2); ctx.fill();
+  }
+  for (var sp2=0; sp2<sparks.length; sp2++){
+    var sk = sparks[sp2];
+    var tw = 0.65 + 0.35*Math.sin(t/55 + sk.phase);   // 闪烁
+    ctx.globalAlpha = Math.max(0, sk.life) * tw;
+    ctx.strokeStyle = sk.color; ctx.lineWidth = sk.w;
+    ctx.beginPath(); ctx.moveTo(sk.px, sk.py); ctx.lineTo(sk.x, sk.y); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  // 连击计数：中央醒目弹出 + 窗口进度条
+  if (comboFx && now() < comboFx.until){
+    var cage = (now() - comboFx.born) / 1000;
+    var cscale;
+    if (cage < 0.22){ var ce = cage/0.22; cscale = 0.4 + 1.05*(1-Math.pow(1-ce,3)); } // 0.4→1.45
+    else cscale = Math.max(1, 1.45 - (cage-0.22)*1.6);                                  // 1.45→1
+    var cremain = Math.max(0, (comboFx.until - now()) / COMBO_WINDOW);
+    var calpha = Math.min(1, cremain*3);
+    ctx.save();
+    ctx.globalAlpha = calpha;
+    ctx.translate(W/2, 172);
+    ctx.scale(cscale, cscale);
+    ctx.rotate(Math.sin(cage*14)*0.03*Math.max(0, 1-cage*2.2));
+    ctx.textAlign = "center";
+    var csize = 34 + Math.min(comboFx.count, 8)*3;
+    ctx.font = "900 " + csize + "px ui-rounded,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.lineWidth = 8; ctx.strokeStyle = "rgba(255,255,255,0.95)"; ctx.lineJoin = "round";
+    var ctext = "🔥 连击 x" + comboFx.count;
+    ctx.strokeText(ctext, 0, 0);
+    var cgrad = ctx.createLinearGradient(0, -csize, 0, 8);
+    cgrad.addColorStop(0, "#ffb020"); cgrad.addColorStop(1, "#f03e3e");
+    ctx.fillStyle = cgrad;
+    ctx.fillText(ctext, 0, 0);
+    // 连击窗口进度条
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    if (ctx.roundRect){ ctx.beginPath(); ctx.roundRect(-62, 14, 124, 7, 4); ctx.fill(); }
+    else ctx.fillRect(-62, 14, 124, 7);
+    ctx.fillStyle = "#f76707";
+    if (ctx.roundRect){ ctx.beginPath(); ctx.roundRect(-62, 14, 124*cremain, 7, 4); ctx.fill(); }
+    else ctx.fillRect(-62, 14, 124*cremain, 7);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
   // 飘分
   ctx.textAlign = "center";
   for (var q=0;q<floaters.length;q++){
@@ -890,6 +1020,25 @@ function frame(t){
     floaters[j].life -= dt*0.78;
     if (floaters[j].life <= 0) floaters.splice(j,1);
   }
+  // 烟花更新
+  for (var ri=rockets.length-1; ri>=0; ri--){
+    var rk = rockets[ri];
+    if (rk.delay > 0){ rk.delay -= dt; continue; }
+    rk.y += rk.vy*dt;
+    rk.vy += 320*dt;
+    if (rk.y <= rk.targetY || rk.vy >= -60){ explodeRocket(rk); rockets.splice(ri,1); }
+  }
+  for (var si=sparks.length-1; si>=0; si--){
+    var sk2 = sparks[si];
+    sk2.px = sk2.x; sk2.py = sk2.y;
+    sk2.vy += 270*dt;
+    sk2.vx *= (1 - 1.1*dt); sk2.vy *= (1 - 0.55*dt);
+    sk2.x += sk2.vx*dt; sk2.y += sk2.vy*dt;
+    sk2.life -= sk2.decay*dt;
+    if (sk2.life <= 0) sparks.splice(si,1);
+  }
+  if (bigFlash > 0) bigFlash = Math.max(0, bigFlash - dt*0.85);
+  if (comboFx && now() >= comboFx.until){ comboFx = null; comboCount = 0; }
   render(t);
 }
 
