@@ -95,16 +95,12 @@ svg.ic{width:19px;height:19px;flex:none}
     <textarea id="link" rows="3" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
       placeholder="粘贴分享链接，带文案也行&#10;例如 v.douyin.com、xhslink.com、vm.tiktok.com 短链"></textarea>
     <div class="row">
-      <button type="button" class="btn-ghost" id="pasteBtn">
+      <button type="button" class="btn-main" id="pasteParseBtn">
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
-        粘贴链接
-      </button>
-      <button type="button" class="btn-main" id="parseBtn">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        解析
+        粘贴并解析
       </button>
     </div>
-    <p class="hint">长按输入框粘贴，粘贴后会自动解析。支持各平台 App 的「分享 → 复制链接」整段文案，也支持完整视频链接；图文帖子能解析出图片。</p>
+    <p class="hint">先在 App 里「分享 → 复制链接」，回来点上面按钮就行；也可以长按输入框手动粘贴，粘贴后会自动解析。整段分享文案、完整视频链接都支持，图文帖子能解析出图片。</p>
     <p class="status" id="status" role="status" aria-live="polite"></p>
   </section>
 
@@ -333,7 +329,7 @@ async function parse(raw){
     return;
   }
   var platform=found.platform,link=found.url;
-  busy=true;$("parseBtn").disabled=true;$("pasteBtn").disabled=true;
+  busy=true;$("pasteParseBtn").disabled=true;
   resultEl.className="card";
   var chain=CHAINS[platform.id]||[];
   try{
@@ -351,7 +347,7 @@ async function parse(raw){
     }
     setStatus(platform.name+"解析失败。"+(FAIL_HINT[platform.id]||"稍后再试一次。"),"err");
   }finally{
-    busy=false;$("parseBtn").disabled=false;$("pasteBtn").disabled=false;
+    busy=false;$("pasteParseBtn").disabled=false;
   }
 }
 
@@ -550,16 +546,47 @@ function render(d){
   resultEl.scrollIntoView({behavior:"smooth",block:"start"});
 }
 
-$("parseBtn").addEventListener("click",function(){parse(linkEl.value)});
+var lastAutoUrl="",lastAutoAt=0,inputTimer=null;
+function maybeAutoParse(){
+  var found=extractLink(linkEl.value);
+  if(!found||!found.platform)return;
+  var now=Date.now();
+  if(found.url===lastAutoUrl&&now-lastAutoAt<3000)return; /* paste+input 别重复触发 */
+  lastAutoUrl=found.url;lastAutoAt=now;
+  parse(linkEl.value);
+}
+$("pasteParseBtn").addEventListener("click",async function(){
+  if(busy)return;
+  var text="";
+  try{
+    if(navigator.clipboard&&navigator.clipboard.readText){
+      text=await navigator.clipboard.readText();
+    }
+  }catch(e){text=""}
+  if(text&&extractLink(text)){
+    linkEl.value=text;
+    parse(text);
+    return;
+  }
+  if(text&&text.trim()){
+    linkEl.value=text;
+    setStatus("剪贴板里没找到支持的链接，检查一下是不是复制错了；也可以长按输入框重新粘贴。","err");
+    linkEl.focus();
+    return;
+  }
+  /* 读不到剪贴板（权限/不支持）：聚焦输入框让用户长按粘贴，粘贴后自动解析 */
+  linkEl.focus();
+  setStatus("读不到剪贴板，长按输入框点「粘贴」，粘贴后会自动解析。","");
+});
 linkEl.addEventListener("paste",function(){
-  setTimeout(function(){if(extractLink(linkEl.value))parse(linkEl.value)},60);
+  setTimeout(maybeAutoParse,60);
+});
+linkEl.addEventListener("input",function(){
+  clearTimeout(inputTimer);
+  inputTimer=setTimeout(maybeAutoParse,600);
 });
 linkEl.addEventListener("keydown",function(e){
   if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))parse(linkEl.value);
-});
-$("pasteBtn").addEventListener("click",function(){
-  linkEl.focus();
-  setStatus("长按输入框，点「粘贴」，粘贴后会自动解析。","");
 });
 
 /* ---- 添加到主屏幕 ---- */
