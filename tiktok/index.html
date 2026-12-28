@@ -67,6 +67,12 @@ video{width:100%;max-height:62vh;border-radius:14px;background:#000;display:bloc
 .cover{width:100%;max-height:62vh;object-fit:contain;border-radius:14px;background:#000;display:block}
 .dl{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .dl button{width:100%}
+.copy-wrap{margin-top:10px}
+.copy-wrap>button{width:100%}
+.copy-panel{margin-top:10px}
+.copy-panel textarea{min-height:120px;background:var(--card);font-size:15px}
+.copy-panel .btn-main{width:100%;margin-top:10px}
+.copy-panel .status{margin-top:10px}
 .dl .sub-note{font-weight:400;font-size:13px;opacity:.85}
 .dl-progress{margin-top:12px}
 .bar{height:8px;background:var(--field);border-radius:999px;overflow:hidden}
@@ -88,7 +94,7 @@ svg.ic{width:19px;height:19px;flex:none}
 <body>
 <main>
   <h1>无水印下载<span class="tag">无广告</span></h1>
-  <p class="lede">在 App 里点分享、复制链接，整段粘贴到这里，自动识别平台，下载无水印视频或图集，直接存到相册。</p>
+  <p class="lede">在 App 里点分享、复制链接，整段粘贴到这里，自动识别平台，下载无水印视频或图集，直接存到相册，还能提取文案一键复制。</p>
   <ul class="platforms" aria-label="支持的平台">
     <li>TikTok</li><li>抖音</li><li>小红书</li><li>快手</li><li>B站</li><li>微博</li>
   </ul>
@@ -116,6 +122,15 @@ svg.ic{width:19px;height:19px;flex:none}
     <img class="cover" id="coverImg" alt="封面" referrerpolicy="no-referrer" style="display:none">
     <div class="imgs" id="imgGrid"></div>
     <div class="dl" id="dlButtons"></div>
+    <div class="copy-wrap" id="copyWrap" style="display:none">
+      <button type="button" class="btn-ghost" id="extractBtn" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span id="extractBtnText">提取文案</span></button>
+      <div class="copy-panel" id="copyPanel" style="display:none">
+        <label for="copyText">作品文案</label>
+        <textarea id="copyText" readonly rows="6" aria-label="作品文案"></textarea>
+        <button type="button" class="btn-main" id="copyBtn">复制文案</button>
+        <p class="status" id="copyStatus" role="status" aria-live="polite"></p>
+      </div>
+    </div>
     <div class="dl-progress" id="dlProgress" style="display:none"><div class="bar"><i id="dlBarFill"></i></div></div>
     <p class="status" id="dlStatus" role="status" aria-live="polite"></p>
     <p class="hint" id="saveHint" style="display:none">点「下载到相册」，等进度走完会弹出系统菜单，点「存储视频」（图片是「存储图像」）就进相册了；没弹出菜单就再点一次按钮。</p>
@@ -279,6 +294,21 @@ function imgList(d){
   });
   return out;
 }
+/* 话题标签：各接口字段不一，统一收成不带 # 的字符串数组 */
+function tagList(d){
+  var raw=d.tags||d.tag_list||d.hashtags||d.hash_tags||d.cha_list||d.tagList||[];
+  if(typeof raw==="string")raw=raw.split(/[,，\s]+/);
+  if(!Array.isArray(raw))return [];
+  var out=[];
+  raw.forEach(function(it){
+    var t="";
+    if(typeof it==="string")t=it;
+    else if(it&&typeof it==="object")t=str(it.name)||str(it.title)||str(it.tag_name)||str(it.cha_name);
+    t=t.trim().replace(/^#+/,"");
+    if(t&&out.indexOf(t)===-1)out.push(t);
+  });
+  return out;
+}
 /* 把各接口不同的字段统一成一种结构；拿不到视频/图片直链就返回 null */
 function normalize(json,platform){
   if(!json||typeof json!=="object")return null;
@@ -331,10 +361,12 @@ function normalize(json,platform){
   else if(d.music&&typeof d.music==="object"){musicUrl=httpUrl(d.music.url);musicTitle=str(d.music.title)}
 
   var duration=d.duration||(Array.isArray(d.videos)&&d.videos[0]?d.videos[0].duration:0);
+  var desc=str(d.desc)||str(d.description)||str(d.content)||str(d.text);
   return {
     platform:platform,
     id:str(d.id)||(d.id!=null?String(d.id):""),
-    title:str(d.title)||str(d.desc)||str(d.description),
+    title:str(d.title)||desc,
+    desc:desc,tags:tagList(d),
     authorName:authorName,authorId:authorId,avatar:avatar,
     cover:httpUrl(d.origin_cover)||httpUrl(d.cover)||httpUrl(d.pic)||httpUrl(d.thumbnail),
     videoUrl:videoUrl,videoNote:fmtSize(d.hd_size||d.size)||str(d.quality),
@@ -423,12 +455,13 @@ function parseXhsHtml(html,platform){
   var ogVideo=httpsCdn(metaContents(html,"og:video")[0]);
   var ogImages=metaContents(html,"og:image").map(httpsCdn).filter(Boolean);
   var ogTitle=(metaContents(html,"og:title")[0]||"").replace(/\s*-\s*(rednote|小红书)\s*$/,"");
+  var ogDesc=metaContents(html,"og:description")[0]||"";
   var state=extractInitialState(html);
   var nd=null;
   try{nd=state.noteData.data.noteData}catch(e){}
   if(!nd||typeof nd!=="object"){
     if(!ogVideo&&!ogImages.length)return null;
-    return {platform:platform,id:"",title:ogTitle,authorName:"",authorId:"",avatar:"",
+    return {platform:platform,id:"",title:ogTitle,desc:ogDesc,tags:[],authorName:"",authorId:"",avatar:"",
       cover:ogImages[0]||"",videoUrl:ogVideo,videoNote:"",backups:[],parts:[],liveUrls:[],
       images:ogVideo?[]:ogImages,musicUrl:"",musicTitle:"",duration:0,region:""};
   }
@@ -478,6 +511,7 @@ function parseXhsHtml(html,platform){
   }
   return {platform:platform,id:str(nd.noteId)||str(nd.id),
     title:str(nd.title)||str(nd.desc)||ogTitle,
+    desc:str(nd.desc)||ogDesc,tags:tagList(nd),
     authorName:str(user.nickName)||str(user.nickname)||str(user.name),
     authorId:"",avatar:httpsCdn(user.avatar),
     cover:ogImages[0]||images[0]||"",
@@ -559,7 +593,7 @@ async function parse(raw){
         if(gen!==parseGen)return; /* 已清空，这条结果不要了 */
         if(data){
           render(data);
-          setStatus("解析成功，点下面的「下载到相册」。","ok");
+          setStatus("解析成功，点下面的「下载到相册」，或「提取文案」复制标题和标签。","ok");
           return;
         }
       }catch(e){if(gen!==parseGen)return;/* 换下一条线路 */}
@@ -592,6 +626,10 @@ $("clearBtn").addEventListener("click",function(){
   $("authorRow").style.display="none";
   $("videoTitle").textContent="";$("videoMeta").textContent="";
   $("imgGrid").innerHTML="";$("dlButtons").innerHTML="";
+  currentCopy={text:"",hasCopy:false};
+  resetCopyPanel();
+  $("copyText").value="";
+  $("copyWrap").style.display="none";
   setDlStatus("");setDlProgress(null);
   $("saveHint").style.display="none";
   resultEl.className="card";
@@ -748,6 +786,82 @@ async function handleSave(btn,items,mode){
   }
 }
 
+/* ---- 提取文案：标题 + 正文 + 话题标签 + 作者，拼成可直接粘贴的一段 ---- */
+var currentCopy={text:"",hasCopy:false};
+function buildCopyText(d){
+  var title=(d.title||"").trim(),desc=(d.desc||"").trim(),body="";
+  if(title&&desc&&title!==desc){
+    if(desc.indexOf(title)!==-1)body=desc;
+    else if(title.indexOf(desc)!==-1)body=title;
+    else body=title+"\n"+desc;
+  }else body=title||desc;
+  var tags=(d.tags||[]).filter(function(t){
+    return body.indexOf("#"+t)===-1&&body.indexOf(t)===-1;
+  });
+  var lines=[];
+  if(body)lines.push(body);
+  if(tags.length)lines.push(tags.map(function(t){return "#"+t}).join(" "));
+  var hasCopy=lines.length>0;
+  if(d.authorName||d.authorId){
+    lines.push("作者："+(d.authorName||"")+(d.authorId?"（@"+d.authorId+"）":""));
+  }
+  return {text:lines.join("\n"),hasCopy:hasCopy};
+}
+function setCopyStatus(msg,kind){
+  var el=$("copyStatus");
+  el.className="status"+(msg?" show":"")+(kind?" "+kind:"");
+  el.textContent=msg||"";
+}
+function resetCopyPanel(){
+  $("copyPanel").style.display="none";
+  $("extractBtn").setAttribute("aria-expanded","false");
+  $("extractBtnText").textContent="提取文案";
+  $("copyBtn").textContent="复制文案";
+  setCopyStatus("");
+}
+$("extractBtn").addEventListener("click",function(){
+  var panel=$("copyPanel");
+  if(panel.style.display!=="none"){resetCopyPanel();return}
+  var box=$("copyText");
+  if(currentCopy.hasCopy){
+    box.value=currentCopy.text;
+    box.style.display="block";
+    $("copyBtn").style.display="inline-flex";
+    setCopyStatus("");
+  }else{
+    box.value="";
+    box.style.display="none";
+    $("copyBtn").style.display="none";
+    setCopyStatus("这个作品没有文案，接口没返回标题和标签。","");
+  }
+  panel.style.display="block";
+  $("extractBtn").setAttribute("aria-expanded","true");
+  $("extractBtnText").textContent="收起文案";
+  panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+});
+$("copyBtn").addEventListener("click",async function(){
+  var box=$("copyText"),btn=$("copyBtn");
+  if(!box.value)return;
+  function copied(){
+    btn.textContent="已复制 ✓";
+    setCopyStatus("文案已复制，去粘贴就行。","ok");
+    setTimeout(function(){btn.textContent="复制文案"},2000);
+  }
+  try{
+    if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error("no clipboard");
+    await navigator.clipboard.writeText(box.value);
+    copied();
+    return;
+  }catch(e){/* 走下面的选中兜底 */}
+  box.focus();
+  box.select();
+  try{box.setSelectionRange(0,box.value.length)}catch(e){}
+  var ok=false;
+  try{ok=document.execCommand&&document.execCommand("copy")}catch(e){}
+  if(ok){copied();return}
+  setCopyStatus("自动复制没成功，文案已全部选中，长按选「拷贝」就行。","");
+});
+
 function render(d){
   currentPlatformId=d.platform.id;
   setDlStatus("");setDlProgress(null);
@@ -816,6 +930,10 @@ function render(d){
   });
   if(d.musicUrl)addBtn("提取音频 MP3",d.musicTitle,[{url:d.musicUrl,filename:base+".mp3"}],false,"download");
   if(d.cover)addBtn("封面存到相册","",[{url:d.cover,filename:base+"-cover.jpg"}],false);
+  currentCopy=buildCopyText(d);
+  resetCopyPanel();
+  $("copyText").value="";
+  $("copyWrap").style.display="block";
   $("saveHint").style.display=(d.videoUrl||d.images.length)?"block":"none";
   resultEl.className="card show";
   resultEl.scrollIntoView({behavior:"smooth",block:"start"});
