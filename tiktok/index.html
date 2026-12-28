@@ -97,7 +97,10 @@ svg.ic{width:19px;height:19px;flex:none}
     <label for="link">视频 / 笔记链接</label>
     <textarea id="link" rows="3" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
       placeholder="点这里长按粘贴链接，粘贴后自动解析&#10;带文案也行，例如 v.douyin.com、xhslink.com、vm.tiktok.com 短链"></textarea>
-    <p class="hint">先在 App 里「分享 → 复制链接」，回来长按上面输入框点「粘贴」，粘贴后自动解析，不用再点按钮。整段分享文案、完整视频链接都支持，图文帖子能解析出图片。</p>
+    <div class="row">
+      <button type="button" class="btn-ghost" id="clearBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg>清空链接</button>
+    </div>
+    <p class="hint">先在 App 里「分享 → 复制链接」，回来长按上面输入框点「粘贴」，粘贴后自动解析，不用再点按钮。整段分享文案、完整视频链接都支持，图文帖子能解析出图片。下完一条点「清空链接」，直接粘贴下一条。</p>
     <p class="status" id="status" role="status" aria-live="polite"></p>
     <button type="button" class="btn-ghost retry" id="retryBtn">重新解析</button>
   </section>
@@ -135,7 +138,7 @@ svg.ic{width:19px;height:19px;flex:none}
 "use strict";
 var $=function(id){return document.getElementById(id)};
 var linkEl=$("link"),statusEl=$("status"),resultEl=$("result");
-var busy=false;
+var busy=false,parseGen=0; /* parseGen 变了说明用户点了清空，旧解析结果直接丢弃 */
 
 function setStatus(msg,kind,spin){
   statusEl.className="status show"+(kind?" "+kind:"");
@@ -532,6 +535,7 @@ async function parse(raw){
     return;
   }
   var platform=found.platform,link=found.url;
+  var gen=++parseGen;
   busy=true;
   resultEl.className="card";
   var chain=CHAINS[platform.id]||[];
@@ -552,23 +556,47 @@ async function parse(raw){
         +(i>0?"<br>（换线路重试 "+i+"/"+(attempts.length-1)+"）":""),"",true);
       try{
         var data=await attempts[i]();
+        if(gen!==parseGen)return; /* 已清空，这条结果不要了 */
         if(data){
           render(data);
           setStatus("解析成功，点下面的「下载到相册」。","ok");
           return;
         }
-      }catch(e){/* 换下一条线路 */}
+      }catch(e){if(gen!==parseGen)return;/* 换下一条线路 */}
     }
+    if(gen!==parseGen)return;
     setStatus(platform.name+"解析失败，实际传给接口的链接是："+esc(link)
       +"<br>"+(FAIL_HINT[platform.id]||"稍后再试一次。"),"err");
     retryBtn.className="btn-ghost retry show";
   }finally{
-    busy=false;
+    if(gen===parseGen)busy=false;
   }
 }
 $("retryBtn").addEventListener("click",function(){
   lastAutoUrl="";lastAutoAt=0;
   parse(linkEl.value);
+});
+/* 清空链接：输入框、结果卡、提示全部回到初始状态，方便粘贴下一条 */
+$("clearBtn").addEventListener("click",function(){
+  parseGen++; /* 正在解析的旧结果作废 */
+  busy=false;
+  clearTimeout(inputTimer);
+  lastAutoUrl="";lastAutoAt=0;
+  linkEl.value="";
+  statusEl.className="status";statusEl.innerHTML="";
+  $("retryBtn").className="btn-ghost retry";
+  var video=$("preview");
+  if(video.pause)video.pause();
+  video.removeAttribute("src");video.removeAttribute("poster");video.style.display="none";
+  $("coverImg").style.display="none";$("coverImg").removeAttribute("src");
+  $("authorRow").style.display="none";
+  $("videoTitle").textContent="";$("videoMeta").textContent="";
+  $("imgGrid").innerHTML="";$("dlButtons").innerHTML="";
+  setDlStatus("");setDlProgress(null);
+  $("saveHint").style.display="none";
+  resultEl.className="card";
+  window.scrollTo({top:0,behavior:"smooth"});
+  linkEl.focus(); /* 光标放回输入框，长按就能粘贴下一条 */
 });
 
 /* ---- 下载到相册：先把文件取下来，再弹系统分享菜单存相册 ---- */
