@@ -536,15 +536,9 @@ function parseXhsHtml(html,platform){
     if(streams.length&&!duration&&streams[0].duration)
       duration=Math.round(streams[0].duration/1000);
     if(originUrl){
-      /* 主下载 = 无水印原画；stream 里的 259 流带水印，只作小文件备用并标明 */
+      /* 只给无水印原画下载；stream 里的 259 流带水印，不提供下载按钮 */
       videoUrl=originUrl;
       videoNote=["无水印原画",xhsOriginDims(nd),"文件较大"].filter(Boolean).join(" · ");
-      var seen={};seen[videoUrl]=1;
-      streams.forEach(function(s){
-        if(!seen[s.url]){seen[s.url]=1;
-          backups.push({label:"带水印版存到相册",url:s.url,
-            note:[s.width?s.width+"×"+s.height:"",fmtSize(s.size),"文件小"].filter(Boolean).join(" · ")})}
-      });
     }else if(streams.length){
       videoUrl=streams[0].url;
       videoNote=[streams[0].width?streams[0].width+"×"+streams[0].height:"",
@@ -656,7 +650,7 @@ async function parse(raw){
         if(data){
           render(data);
           setStatus(platform.id==="xhs"&&data.videoUrl&&data.videoUrl.indexOf("sns-video-")!==-1
-            ?"解析成功，拿到的是无水印原画（文件比带水印版大，下载稍等一会儿），点下面的「下载到相册」。"
+            ?"解析成功，拿到的是无水印原画（文件较大，下载稍等一会儿），点下面的「下载到相册」。"
             :"解析成功，点下面的「下载到相册」，或「提取文案」复制标题和标签。","ok");
           return;
         }
