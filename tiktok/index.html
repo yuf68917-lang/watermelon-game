@@ -370,7 +370,7 @@ function normalize(json,platform){
     authorName:authorName,authorId:authorId,avatar:avatar,
     cover:httpUrl(d.origin_cover)||httpUrl(d.cover)||httpUrl(d.pic)||httpUrl(d.thumbnail),
     videoUrl:videoUrl,videoNote:fmtSize(d.hd_size||d.size)||str(d.quality),
-    backups:backups.slice(0,4),parts:parts,liveUrls:[],
+    backups:backups.slice(0,4),parts:parts,liveUrls:[],imageItems:[],
     images:images,musicUrl:musicUrl,musicTitle:musicTitle,
     duration:duration,region:str(d.region)
   };
@@ -413,17 +413,22 @@ function xhsOriginDims(nd){
   }catch(e){}
   return "";
 }
-/* 无水印原图：fileId 拼 sns-img-bd，w/2160 不放大、只封顶，拿到的就是原图尺寸 */
+/* 无水印原图：fileId 拼 sns-img-bd，w/2160 不放大、只封顶，拿到的就是原图尺寸。
+   实况图 fileId 带目录前缀（notes_uhdr/1040g...、notes_pre_post/1040g...），
+   前缀丢了拼出的链接 404，图片显示问号、存不了 */
 function xhsOriginImageUrl(fileId){
-  if(!/^[A-Za-z0-9_-]{8,}$/.test(str(fileId)))return "";
+  if(!/^([A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]{8,}$/.test(str(fileId)))return "";
   return "https://sns-img-bd.xhscdn.com/"+fileId+"?imageView2/2/w/2160/format/jpg";
 }
-/* 带水印图片地址的最后一段就是 fileId（.../1040g...!rnh5jpg），可反推原图 */
+/* 带水印图片地址的最后一段就是 fileId（.../1040g...!rnh5jpg），可反推原图；
+   实况图路径倒数第二段是 notes_uhdr / notes_pre_post 这类前缀，反推时要拼回去 */
 function xhsFileIdFromUrl(u){
   try{
-    var seg=new URL(u).pathname.split("/").filter(Boolean).pop()||"";
-    seg=seg.split("!")[0];
-    return /^[A-Za-z0-9_-]{16,}$/.test(seg)?seg:"";
+    var segs=new URL(u).pathname.split("/").filter(Boolean);
+    var seg=(segs.pop()||"").split("!")[0];
+    if(!/^[A-Za-z0-9_-]{16,}$/.test(seg))return "";
+    var prev=segs[segs.length-1]||"";
+    return /^notes_[A-Za-z0-9_]+$/.test(prev)?prev+"/"+seg:seg;
   }catch(e){return ""}
 }
 function xhsCleanImageUrl(u){
@@ -503,12 +508,12 @@ function parseXhsHtml(html,platform){
     return {platform:platform,id:"",title:ogTitle,desc:ogDesc,tags:[],authorName:"",authorId:"",avatar:"",
       cover:ogImages[0]||"",videoUrl:ogVideo,
       videoNote:ogVideo?"没拿到无水印原画，这版带水印":"",
-      backups:[],parts:[],liveUrls:[],
+      backups:[],parts:[],liveUrls:[],imageItems:[],
       images:ogVideo?[]:ogImages,musicUrl:"",musicTitle:"",duration:0,region:""};
   }
   var user=nd.user||{};
   var imageList=Array.isArray(nd.imageList)?nd.imageList:[];
-  var images=[],liveUrls=[];
+  var images=[],liveUrls=[],imageItems=[];
   imageList.forEach(function(im){
     if(!im)return;
     /* 图片优先 fileId 拼的无水印原图，im.url 是带水印的 H5 版 */
@@ -522,9 +527,14 @@ function parseXhsHtml(html,platform){
       }
       if(u)u=xhsCleanImageUrl(u);
     }
-    if(u&&images.indexOf(u)===-1)images.push(u);
     var live=xhsStreams(im.stream);
-    if(live.length&&liveUrls.indexOf(live[0].url)===-1)liveUrls.push(live[0].url);
+    var liveUrl=live.length?live[0].url:"";
+    if(u&&images.indexOf(u)===-1){
+      images.push(u);
+      /* 实况图把静态原图和实况视频对应起来，网格里每张各存各的 */
+      imageItems.push({url:u,liveUrl:liveUrl});
+    }
+    if(liveUrl&&liveUrls.indexOf(liveUrl)===-1)liveUrls.push(liveUrl);
   });
   var streams=[];
   try{streams=xhsStreams(nd.video.media.stream)}catch(e){}
@@ -557,7 +567,7 @@ function parseXhsHtml(html,platform){
       if(videoUrl)videoNote="没拿到无水印原画，这版带水印";
     }
     if(!videoUrl)return null;
-    images=[];liveUrls=[];
+    images=[];liveUrls=[];imageItems=[];
   }else if(!images.length){
     images=ogImages;
     if(!images.length)return null;
@@ -572,7 +582,7 @@ function parseXhsHtml(html,platform){
     authorId:"",avatar:httpsCdn(user.avatar),
     cover:cover,
     videoUrl:videoUrl,videoNote:videoNote,backups:backups.slice(0,4),parts:[],
-    liveUrls:liveUrls,images:images,musicUrl:"",musicTitle:"",
+    liveUrls:liveUrls,imageItems:imageItems,images:images,musicUrl:"",musicTitle:"",
     duration:duration,region:""};
 }
 /* XHS-PAGE-END */
@@ -960,15 +970,26 @@ function render(d){
     else cover.style.display="none";
   }
   var base=d.platform.id+"-"+(d.id||Date.now());
-  d.images.forEach(function(src,i){
+  var items=(d.imageItems&&d.imageItems.length===d.images.length)
+    ?d.imageItems:d.images.map(function(src){return {url:src,liveUrl:""}});
+  items.forEach(function(it,i){
     var fig=document.createElement("figure");
-    var img=document.createElement("img");img.src=src;img.alt="第 "+(i+1)+" 张图片";img.loading="lazy";img.referrerPolicy="no-referrer";
+    var img=document.createElement("img");img.src=it.url;img.alt="第 "+(i+1)+" 张图片";img.loading="lazy";img.referrerPolicy="no-referrer";
     var b=document.createElement("button");b.type="button";b.textContent="存到相册";
     b._orig="存到相册";
     (function(btn,url,filename){
       btn.addEventListener("click",function(){handleSave(btn,[{url:url,filename:filename}],"album")});
-    })(b,src,base+"-"+(i+1)+".jpg");
-    fig.appendChild(img);fig.appendChild(b);grid.appendChild(fig);
+    })(b,it.url,base+"-"+(i+1)+".jpg");
+    fig.appendChild(img);fig.appendChild(b);
+    if(it.liveUrl){
+      var lb=document.createElement("button");lb.type="button";lb.textContent="实况视频存到相册";
+      lb._orig="实况视频存到相册";
+      (function(btn,url,filename){
+        btn.addEventListener("click",function(){handleSave(btn,[{url:url,filename:filename}],"album")});
+      })(lb,it.liveUrl,base+"-live"+(i+1)+".mp4");
+      fig.appendChild(lb);
+    }
+    grid.appendChild(fig);
   });
 
   var box=$("dlButtons");box.innerHTML="";
@@ -992,9 +1013,6 @@ function render(d){
     addBtn("全部 "+d.images.length+" 张存到相册","",
       d.images.map(function(src,i){return {url:src,filename:base+"-"+(i+1)+".jpg"}}),!d.videoUrl);
   }
-  (d.liveUrls||[]).forEach(function(u,i){
-    addBtn("实况视频"+(d.liveUrls.length>1?" "+(i+1):"")+"存到相册","",[{url:u,filename:base+"-live"+(i+1)+".mp4"}],false);
-  });
   if(d.musicUrl)addBtn("提取音频 MP3",d.musicTitle,[{url:d.musicUrl,filename:base+".mp3"}],false,"download");
   if(d.cover)addBtn("封面存到相册","",[{url:d.cover,filename:base+"-cover.jpg"}],false);
   currentCopy=buildCopyText(d);
