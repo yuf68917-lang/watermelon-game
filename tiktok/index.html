@@ -121,6 +121,7 @@ svg.ic{width:19px;height:19px;flex:none}
     <video id="preview" controls playsinline preload="metadata" referrerpolicy="no-referrer" style="display:none"></video>
     <img class="cover" id="coverImg" alt="封面" referrerpolicy="no-referrer" style="display:none">
     <div class="imgs" id="imgGrid"></div>
+    <p class="note" id="liveNote" style="display:none">小红书网页版的实况视频时长被平台截短，按钮上标的就是能存到的实际时长；想要完整时长，请在小红书 App 内长按保存，或用小程序保存。静态原图不受影响。</p>
     <div class="dl" id="dlButtons"></div>
     <div class="copy-wrap" id="copyWrap" style="display:none">
       <button type="button" class="btn-ghost" id="extractBtn" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span id="extractBtnText">提取文案</span></button>
@@ -170,6 +171,12 @@ function fmtDur(s){
   if(!s)return "";
   s=Math.round(s);var m=Math.floor(s/60),r=s%60;
   return m>0?m+" 分 "+(r?r+" 秒":""):r+" 秒";
+}
+/* 实况流 duration 单位是毫秒，标成一位小数秒（如 2.8 秒） */
+function fmtLiveDur(d){
+  if(!d||d<=0)return "";
+  var sec=d>100?d/1000:d;
+  return sec.toFixed(1).replace(/\.0$/,"")+" 秒";
 }
 
 /* ---- 平台识别 ---- */
@@ -531,8 +538,10 @@ function parseXhsHtml(html,platform){
     var liveUrl=live.length?live[0].url:"";
     if(u&&images.indexOf(u)===-1){
       images.push(u);
-      /* 实况图把静态原图和实况视频对应起来，网格里每张各存各的 */
-      imageItems.push({url:u,liveUrl:liveUrl});
+      /* 实况图把静态原图和实况视频对应起来，网格里每张各存各的。
+         网页流（WEB_LIVEPHOTO_19）时长被小红书截短，完整流只在 App 接口里，
+         静态网页拿不到；把这条流的实际时长带出去标在按钮上，不冒充完整时长 */
+      imageItems.push({url:u,liveUrl:liveUrl,liveDuration:live.length?live[0].duration:0});
     }
     if(liveUrl&&liveUrls.indexOf(liveUrl)===-1)liveUrls.push(liveUrl);
   });
@@ -694,6 +703,7 @@ $("clearBtn").addEventListener("click",function(){
   $("authorRow").style.display="none";
   $("videoTitle").textContent="";$("videoMeta").textContent="";
   $("imgGrid").innerHTML="";$("dlButtons").innerHTML="";
+  $("liveNote").style.display="none";
   currentCopy={text:"",hasCopy:false};
   resetCopyPanel();
   $("copyText").value="";
@@ -971,7 +981,9 @@ function render(d){
   }
   var base=d.platform.id+"-"+(d.id||Date.now());
   var items=(d.imageItems&&d.imageItems.length===d.images.length)
-    ?d.imageItems:d.images.map(function(src){return {url:src,liveUrl:""}});
+    ?d.imageItems:d.images.map(function(src){return {url:src,liveUrl:"",liveDuration:0}});
+  $("liveNote").style.display=
+    (d.platform.id==="xhs"&&items.some(function(it){return it.liveUrl}))?"block":"none";
   items.forEach(function(it,i){
     var fig=document.createElement("figure");
     var img=document.createElement("img");img.src=it.url;img.alt="第 "+(i+1)+" 张图片";img.loading="lazy";img.referrerPolicy="no-referrer";
@@ -982,8 +994,9 @@ function render(d){
     })(b,it.url,base+"-"+(i+1)+".jpg");
     fig.appendChild(img);fig.appendChild(b);
     if(it.liveUrl){
-      var lb=document.createElement("button");lb.type="button";lb.textContent="实况视频存到相册";
-      lb._orig="实况视频存到相册";
+      var liveLabel="实况视频存到相册"+(fmtLiveDur(it.liveDuration)?" · "+fmtLiveDur(it.liveDuration):"");
+      var lb=document.createElement("button");lb.type="button";lb.textContent=liveLabel;
+      lb._orig=liveLabel;
       (function(btn,url,filename){
         btn.addEventListener("click",function(){handleSave(btn,[{url:url,filename:filename}],"album")});
       })(lb,it.liveUrl,base+"-live"+(i+1)+".mp4");
