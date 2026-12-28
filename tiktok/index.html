@@ -378,8 +378,14 @@ function normalize(json,platform){
 
 /* ---- 小红书：第三方解析接口已失效（短链/完整链接都返回空），
    改为经代理直接抓笔记页面，解析页面里的 __INITIAL_STATE__ 和 og 标签。
-   实测 xhslink.com/o/AYin3HeIRHU：代理带 CORS *，页面含视频/图片直链，
-   直链 CDN 本身也带 CORS *，可直接下载存相册。 ---- */
+   实测 xhslink.com/o/AYin3HeIRHU：代理带 CORS *，直链 CDN 本身也带 CORS *。
+   注意页面 stream 里的流（streamType 259 / MINI_APP_259）和 og:video、
+   带 !rnh5jpg 的图片都是带水印版（抽帧实测：左上小红书标+右上作者名，
+   图片右下角 rednote 标），不能直接给用户下载。
+   无水印源：video.consumer.originVideoKey 拼 sns-video-bd.xhscdn.com/{key}
+   是作者上传的原片（实测 1080×1920、抽帧无任何水印，CORS *）；
+   图片用 fileId 拼 sns-img-bd.xhscdn.com/{fileId}?imageView2/2/w/2160/format/jpg
+   是无水印原图（实测无 rednote 标，CORS *）。 ---- */
 /* XHS-PAGE-BEGIN */
 function decodeEntities(s){
   return String(s||"")
@@ -391,6 +397,37 @@ function decodeEntities(s){
 function httpsCdn(u){
   u=httpUrl(u);
   return u?u.replace(/^http:\/\//i,"https://"):"";
+}
+/* 无水印原片：originVideoKey 形如 pre_post/1040g...，只认安全字符防拼出怪地址 */
+function xhsOriginVideoUrl(nd){
+  var key="";
+  try{key=str(nd.video.consumer.originVideoKey)}catch(e){}
+  if(!/^[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(key))return "";
+  return "https://sns-video-bd.xhscdn.com/"+key;
+}
+/* 原片分辨率在 mediaV2（JSON 字符串）里，stream 里的只是带水印版的 */
+function xhsOriginDims(nd){
+  try{
+    var v=JSON.parse(nd.video.mediaV2).video;
+    if(v&&v.width&&v.height)return v.width+"×"+v.height;
+  }catch(e){}
+  return "";
+}
+/* 无水印原图：fileId 拼 sns-img-bd，w/2160 不放大、只封顶，拿到的就是原图尺寸 */
+function xhsOriginImageUrl(fileId){
+  if(!/^[A-Za-z0-9_-]{8,}$/.test(str(fileId)))return "";
+  return "https://sns-img-bd.xhscdn.com/"+fileId+"?imageView2/2/w/2160/format/jpg";
+}
+/* 带水印图片地址的最后一段就是 fileId（.../1040g...!rnh5jpg），可反推原图 */
+function xhsFileIdFromUrl(u){
+  try{
+    var seg=new URL(u).pathname.split("/").filter(Boolean).pop()||"";
+    seg=seg.split("!")[0];
+    return /^[A-Za-z0-9_-]{16,}$/.test(seg)?seg:"";
+  }catch(e){return ""}
+}
+function xhsCleanImageUrl(u){
+  return xhsOriginImageUrl(xhsFileIdFromUrl(u))||httpsCdn(u);
 }
 function metaContents(html,prop){
   var out=[],re=/<meta[^>]+>/gi,m;
@@ -453,7 +490,8 @@ function xhsStreams(streamObj){
 function parseXhsHtml(html,platform){
   if(!html||html.length<1000)return null;
   var ogVideo=httpsCdn(metaContents(html,"og:video")[0]);
-  var ogImages=metaContents(html,"og:image").map(httpsCdn).filter(Boolean);
+  /* og:image 带 rednote 水印，能反推 fileId 就换成无水印原图 */
+  var ogImages=metaContents(html,"og:image").map(xhsCleanImageUrl).filter(Boolean);
   var ogTitle=(metaContents(html,"og:title")[0]||"").replace(/\s*-\s*(rednote|小红书)\s*$/,"");
   var ogDesc=metaContents(html,"og:description")[0]||"";
   var state=extractInitialState(html);
@@ -461,8 +499,11 @@ function parseXhsHtml(html,platform){
   try{nd=state.noteData.data.noteData}catch(e){}
   if(!nd||typeof nd!=="object"){
     if(!ogVideo&&!ogImages.length)return null;
+    /* 只剩 og:video 时那是带水印版，明说，不冒充无水印 */
     return {platform:platform,id:"",title:ogTitle,desc:ogDesc,tags:[],authorName:"",authorId:"",avatar:"",
-      cover:ogImages[0]||"",videoUrl:ogVideo,videoNote:"",backups:[],parts:[],liveUrls:[],
+      cover:ogImages[0]||"",videoUrl:ogVideo,
+      videoNote:ogVideo?"没拿到无水印原画，这版带水印":"",
+      backups:[],parts:[],liveUrls:[],
       images:ogVideo?[]:ogImages,musicUrl:"",musicTitle:"",duration:0,region:""};
   }
   var user=nd.user||{};
@@ -470,11 +511,16 @@ function parseXhsHtml(html,platform){
   var images=[],liveUrls=[];
   imageList.forEach(function(im){
     if(!im)return;
-    var u=httpsCdn(im.url);
-    if(!u&&Array.isArray(im.infoList)){
-      for(var k=0;k<im.infoList.length;k++){
-        if(im.infoList[k]&&im.infoList[k].imageScene==="H5_DTL"){u=httpsCdn(im.infoList[k].url);break}
+    /* 图片优先 fileId 拼的无水印原图，im.url 是带水印的 H5 版 */
+    var u=xhsOriginImageUrl(im.fileId);
+    if(!u){
+      u=httpsCdn(im.url);
+      if(!u&&Array.isArray(im.infoList)){
+        for(var k=0;k<im.infoList.length;k++){
+          if(im.infoList[k]&&im.infoList[k].imageScene==="H5_DTL"){u=httpsCdn(im.infoList[k].url);break}
+        }
       }
+      if(u)u=xhsCleanImageUrl(u);
     }
     if(u&&images.indexOf(u)===-1)images.push(u);
     var live=xhsStreams(im.stream);
@@ -482,26 +528,39 @@ function parseXhsHtml(html,platform){
   });
   var streams=[];
   try{streams=xhsStreams(nd.video.media.stream)}catch(e){}
-  var isVideo=nd.type==="video"||streams.length>0||!!ogVideo;
+  var originUrl=xhsOriginVideoUrl(nd);
+  var isVideo=nd.type==="video"||streams.length>0||!!ogVideo||!!originUrl;
   var videoUrl="",videoNote="",backups=[],duration=0;
   try{duration=nd.video.capa.duration||nd.video.media.video.duration||0}catch(e){}
   if(isVideo){
-    if(streams.length){
+    if(streams.length&&!duration&&streams[0].duration)
+      duration=Math.round(streams[0].duration/1000);
+    if(originUrl){
+      /* 主下载 = 无水印原画；stream 里的 259 流带水印，只作小文件备用并标明 */
+      videoUrl=originUrl;
+      videoNote=["无水印原画",xhsOriginDims(nd),"文件较大"].filter(Boolean).join(" · ");
+      var seen={};seen[videoUrl]=1;
+      streams.forEach(function(s){
+        if(!seen[s.url]){seen[s.url]=1;
+          backups.push({label:"带水印版存到相册",url:s.url,
+            note:[s.width?s.width+"×"+s.height:"",fmtSize(s.size),"文件小"].filter(Boolean).join(" · ")})}
+      });
+    }else if(streams.length){
       videoUrl=streams[0].url;
       videoNote=[streams[0].width?streams[0].width+"×"+streams[0].height:"",
-        fmtSize(streams[0].size)].filter(Boolean).join(" · ");
-      if(!duration&&streams[0].duration)duration=Math.round(streams[0].duration/1000);
-      var seen={};seen[videoUrl]=1;
+        fmtSize(streams[0].size),"没拿到无水印原画，这版可能带水印"].filter(Boolean).join(" · ");
+      var seen2={};seen2[videoUrl]=1;
       streams.slice(1).forEach(function(s){
-        if(!seen[s.url]){seen[s.url]=1;
+        if(!seen2[s.url]){seen2[s.url]=1;
           backups.push({label:(s.width?s.width+"×"+s.height+" ":"")+(s.quality||s.codec)+" 存到相册",
             url:s.url,note:fmtSize(s.size)})}
       });
       streams[0].backupUrls.forEach(function(u){
-        if(!seen[u]){seen[u]=1;backups.push({label:"备用线路存到相册",url:u,note:""})}
+        if(!seen2[u]){seen2[u]=1;backups.push({label:"备用线路存到相册",url:u,note:""})}
       });
     }else{
       videoUrl=ogVideo;
+      if(videoUrl)videoNote="没拿到无水印原画，这版带水印";
     }
     if(!videoUrl)return null;
     images=[];liveUrls=[];
@@ -509,12 +568,15 @@ function parseXhsHtml(html,platform){
     images=ogImages;
     if(!images.length)return null;
   }
+  var cover="";
+  try{cover=xhsOriginImageUrl(nd.cover.fileId)}catch(e){}
+  if(!cover)cover=ogImages[0]||images[0]||"";
   return {platform:platform,id:str(nd.noteId)||str(nd.id),
     title:str(nd.title)||str(nd.desc)||ogTitle,
     desc:str(nd.desc)||ogDesc,tags:tagList(nd),
     authorName:str(user.nickName)||str(user.nickname)||str(user.name),
     authorId:"",avatar:httpsCdn(user.avatar),
-    cover:ogImages[0]||images[0]||"",
+    cover:cover,
     videoUrl:videoUrl,videoNote:videoNote,backups:backups.slice(0,4),parts:[],
     liveUrls:liveUrls,images:images,musicUrl:"",musicTitle:"",
     duration:duration,region:""};
@@ -593,7 +655,9 @@ async function parse(raw){
         if(gen!==parseGen)return; /* 已清空，这条结果不要了 */
         if(data){
           render(data);
-          setStatus("解析成功，点下面的「下载到相册」，或「提取文案」复制标题和标签。","ok");
+          setStatus(platform.id==="xhs"&&data.videoUrl&&data.videoUrl.indexOf("sns-video-")!==-1
+            ?"解析成功，拿到的是无水印原画（文件比带水印版大，下载稍等一会儿），点下面的「下载到相册」。"
+            :"解析成功，点下面的「下载到相册」，或「提取文案」复制标题和标签。","ok");
           return;
         }
       }catch(e){if(gen!==parseGen)return;/* 换下一条线路 */}
@@ -662,6 +726,15 @@ var currentPlatformId="";
 function b64(s){return btoa(unescape(encodeURIComponent(s)))}
 function downloadRoutes(url){
   var routes=[url];
+  /* 小红书原画/原图在 bd/qc/hw 三个 CDN 上是同一文件，一条线路不通换同文件另一条 */
+  var xhsHost=url.match(/^https:\/\/sns-(video|img)-(bd|qc|hw|al)\.xhscdn\.com\//);
+  if(xhsHost){
+    ["bd","qc","hw"].forEach(function(h){
+      if(h!==xhsHost[2])
+        routes.push(url.replace("sns-"+xhsHost[1]+"-"+xhsHost[2]+".xhscdn.com",
+          "sns-"+xhsHost[1]+"-"+h+".xhscdn.com"));
+    });
+  }
   if(url.indexOf("corsproxy.link")===-1)
     routes.push("https://corsproxy.link/?url="+encodeURIComponent(url));
   if(url.indexOf("svproxy.168299.xyz")===-1)
