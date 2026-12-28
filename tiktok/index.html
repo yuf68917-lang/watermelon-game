@@ -187,7 +187,8 @@ function cleanUrl(rawUrl){
   if(SHORT_HOSTS[host]&&segs.length>=1)
     return u.origin+"/"+segs[0].replace(/[.,;:!?]+$/,"")+"/";
   if(SHORT_HOSTS_2[host]&&segs.length>=1)
-    return u.origin+"/"+segs.slice(0,2).join("/")+"/";
+    /* 小红书短链原样保留两段路径，不多加尾斜杠，和 App 分享出来的链接一致 */
+    return u.origin+"/"+segs.slice(0,2).join("/");
   u.hash="";
   u.pathname=u.pathname.replace(/[.,;:!?]+$/,"");
   if(host.indexOf("xiaohongshu.com")!==-1||host.indexOf("rednote.com")!==-1){
@@ -334,10 +335,171 @@ function normalize(json,platform){
     authorName:authorName,authorId:authorId,avatar:avatar,
     cover:httpUrl(d.origin_cover)||httpUrl(d.cover)||httpUrl(d.pic)||httpUrl(d.thumbnail),
     videoUrl:videoUrl,videoNote:fmtSize(d.hd_size||d.size)||str(d.quality),
-    backups:backups.slice(0,4),parts:parts,
+    backups:backups.slice(0,4),parts:parts,liveUrls:[],
     images:images,musicUrl:musicUrl,musicTitle:musicTitle,
     duration:duration,region:str(d.region)
   };
+}
+
+/* ---- 小红书：第三方解析接口已失效（短链/完整链接都返回空），
+   改为经代理直接抓笔记页面，解析页面里的 __INITIAL_STATE__ 和 og 标签。
+   实测 xhslink.com/o/AYin3HeIRHU：代理带 CORS *，页面含视频/图片直链，
+   直链 CDN 本身也带 CORS *，可直接下载存相册。 ---- */
+/* XHS-PAGE-BEGIN */
+function decodeEntities(s){
+  return String(s||"")
+    .replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'")
+    .replace(/&lt;/g,"<").replace(/&gt;/g,">")
+    .replace(/&#(\d+);/g,function(m,n){return String.fromCharCode(+n)})
+    .replace(/&amp;/g,"&");
+}
+function httpsCdn(u){
+  u=httpUrl(u);
+  return u?u.replace(/^http:\/\//i,"https://"):"";
+}
+function metaContents(html,prop){
+  var out=[],re=/<meta[^>]+>/gi,m;
+  while((m=re.exec(html))){
+    var tag=m[0];
+    if(tag.indexOf('property="'+prop+'"')===-1&&tag.indexOf("property='"+prop+"'")===-1)continue;
+    var c=tag.match(/content="([^"]*)"/)||tag.match(/content='([^']*)'/);
+    if(c)out.push(decodeEntities(c[1]));
+  }
+  return out;
+}
+function extractInitialState(html){
+  var marker="window.__INITIAL_STATE__";
+  var i=html.indexOf(marker);
+  if(i===-1)return null;
+  i=html.indexOf("{",i+marker.length);
+  if(i===-1)return null;
+  var depth=0,inStr=false,escNext=false;
+  for(var j=i;j<html.length;j++){
+    var ch=html[j];
+    if(inStr){
+      if(escNext)escNext=false;
+      else if(ch==="\\")escNext=true;
+      else if(ch==='"')inStr=false;
+    }else if(ch==='"')inStr=true;
+    else if(ch==="{")depth++;
+    else if(ch==="}"){
+      depth--;
+      if(depth===0){
+        try{return JSON.parse(html.slice(i,j+1).replace(/:\s*undefined/g,":null"))}
+        catch(e){return null}
+      }
+    }
+  }
+  return null;
+}
+function xhsStreams(streamObj){
+  var out=[];
+  if(!streamObj||typeof streamObj!=="object")return out;
+  ["h264","h265","h266","av1"].forEach(function(codec){
+    var arr=streamObj[codec];
+    if(!Array.isArray(arr))return;
+    arr.forEach(function(s){
+      if(s&&httpsCdn(s.masterUrl))
+        out.push({codec:codec,url:httpsCdn(s.masterUrl),
+          backupUrls:Array.isArray(s.backupUrls)?s.backupUrls.map(httpsCdn).filter(Boolean):[],
+          width:s.width||0,height:s.height||0,size:s.size||0,
+          quality:str(s.qualityType),duration:s.duration||0});
+    });
+  });
+  /* h264 兼容性最好优先，其次分辨率、文件大小 */
+  out.sort(function(a,b){
+    var ca=a.codec==="h264"?0:1,cb=b.codec==="h264"?0:1;
+    if(ca!==cb)return ca-cb;
+    if(b.width!==a.width)return b.width-a.width;
+    return b.size-a.size;
+  });
+  return out;
+}
+function parseXhsHtml(html,platform){
+  if(!html||html.length<1000)return null;
+  var ogVideo=httpsCdn(metaContents(html,"og:video")[0]);
+  var ogImages=metaContents(html,"og:image").map(httpsCdn).filter(Boolean);
+  var ogTitle=(metaContents(html,"og:title")[0]||"").replace(/\s*-\s*(rednote|小红书)\s*$/,"");
+  var state=extractInitialState(html);
+  var nd=null;
+  try{nd=state.noteData.data.noteData}catch(e){}
+  if(!nd||typeof nd!=="object"){
+    if(!ogVideo&&!ogImages.length)return null;
+    return {platform:platform,id:"",title:ogTitle,authorName:"",authorId:"",avatar:"",
+      cover:ogImages[0]||"",videoUrl:ogVideo,videoNote:"",backups:[],parts:[],liveUrls:[],
+      images:ogVideo?[]:ogImages,musicUrl:"",musicTitle:"",duration:0,region:""};
+  }
+  var user=nd.user||{};
+  var imageList=Array.isArray(nd.imageList)?nd.imageList:[];
+  var images=[],liveUrls=[];
+  imageList.forEach(function(im){
+    if(!im)return;
+    var u=httpsCdn(im.url);
+    if(!u&&Array.isArray(im.infoList)){
+      for(var k=0;k<im.infoList.length;k++){
+        if(im.infoList[k]&&im.infoList[k].imageScene==="H5_DTL"){u=httpsCdn(im.infoList[k].url);break}
+      }
+    }
+    if(u&&images.indexOf(u)===-1)images.push(u);
+    var live=xhsStreams(im.stream);
+    if(live.length&&liveUrls.indexOf(live[0].url)===-1)liveUrls.push(live[0].url);
+  });
+  var streams=[];
+  try{streams=xhsStreams(nd.video.media.stream)}catch(e){}
+  var isVideo=nd.type==="video"||streams.length>0||!!ogVideo;
+  var videoUrl="",videoNote="",backups=[],duration=0;
+  try{duration=nd.video.capa.duration||nd.video.media.video.duration||0}catch(e){}
+  if(isVideo){
+    if(streams.length){
+      videoUrl=streams[0].url;
+      videoNote=[streams[0].width?streams[0].width+"×"+streams[0].height:"",
+        fmtSize(streams[0].size)].filter(Boolean).join(" · ");
+      if(!duration&&streams[0].duration)duration=Math.round(streams[0].duration/1000);
+      var seen={};seen[videoUrl]=1;
+      streams.slice(1).forEach(function(s){
+        if(!seen[s.url]){seen[s.url]=1;
+          backups.push({label:(s.width?s.width+"×"+s.height+" ":"")+(s.quality||s.codec)+" 存到相册",
+            url:s.url,note:fmtSize(s.size)})}
+      });
+      streams[0].backupUrls.forEach(function(u){
+        if(!seen[u]){seen[u]=1;backups.push({label:"备用线路存到相册",url:u,note:""})}
+      });
+    }else{
+      videoUrl=ogVideo;
+    }
+    if(!videoUrl)return null;
+    images=[];liveUrls=[];
+  }else if(!images.length){
+    images=ogImages;
+    if(!images.length)return null;
+  }
+  return {platform:platform,id:str(nd.noteId)||str(nd.id),
+    title:str(nd.title)||str(nd.desc)||ogTitle,
+    authorName:str(user.nickName)||str(user.nickname)||str(user.name),
+    authorId:"",avatar:httpsCdn(user.avatar),
+    cover:ogImages[0]||images[0]||"",
+    videoUrl:videoUrl,videoNote:videoNote,backups:backups.slice(0,4),parts:[],
+    liveUrls:liveUrls,images:images,musicUrl:"",musicTitle:"",
+    duration:duration,region:""};
+}
+/* XHS-PAGE-END */
+async function fetchText(url,timeoutMs){
+  var ctrl=new AbortController();
+  var timer=setTimeout(function(){ctrl.abort()},timeoutMs);
+  try{
+    var resp=await fetch(url,{signal:ctrl.signal,referrerPolicy:"no-referrer"});
+    if(!resp.ok)throw new Error("http "+resp.status);
+    return await resp.text();
+  }finally{clearTimeout(timer)}
+}
+async function parseXhsPage(link,platform,proxyBase){
+  /* 小红书按 UA 分流：桌面 Chrome UA 返回登录页，iPhone UA 才返回笔记页。
+     代理支持 headers 参数覆盖 UA，固定用 iPhone UA，手机/电脑打开都能解析。 */
+  var ua="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+  var url=(proxyBase||"https://corsproxy.link/?url=")+encodeURIComponent(link)
+    +"&headers="+encodeURIComponent(JSON.stringify({"User-Agent":ua}));
+  var html=await fetchText(url,25000);
+  return parseXhsHtml(html,platform);
 }
 
 async function fetchJson(url,timeoutMs){
@@ -353,7 +515,7 @@ async function fetchJson(url,timeoutMs){
 var FAIL_HINT={
   tiktok:"确认链接是 TikTok 的分享链接，私密视频解析不了，稍后再试一次。",
   douyin:"确认用抖音 App「分享 → 复制链接」的整段文案粘贴；私密或已删除的作品解析不了，也可以稍后再试。",
-  xhs:"小红书接口目前不稳定，刚才几个接口都没返回内容。确认用小红书 App「分享 → 复制链接」的整段文案粘贴（不要只粘浏览器地址），私密或已删除的笔记解析不了；稍后再试一次。",
+  xhs:"确认用小红书 App「分享 → 复制链接」的整段文案粘贴；完整链接要带 xsec_token，只粘浏览器地址栏的链接可能打不开。私密或已删除的笔记解析不了，也可以稍后再试一次。",
   kuaishou:"确认用快手 App「分享 → 复制链接」粘贴；私密或已删除的作品解析不了，也可以稍后再试。",
   bilibili:"确认链接是 B站视频页（BV 号或 b23.tv 短链）；充电/付费视频可能解析不了。",
   weibo:"微博要粘视频链接（weibo.com/tv/show 或分享出来的链接），普通微博正文链接解析不了。"
@@ -373,19 +535,29 @@ async function parse(raw){
   busy=true;
   resultEl.className="card";
   var chain=CHAINS[platform.id]||[];
+  var attempts=[];
+  if(platform.id==="xhs"){
+    /* 小红书先直抓页面解析（两个代理各试一次），旧接口只作最后备用 */
+    attempts.push(function(){return parseXhsPage(link,platform)});
+    attempts.push(function(){return parseXhsPage(link,platform,"https://corsproxy.site/?url=")});
+  }
+  chain.forEach(function(makeUrl){
+    attempts.push(async function(){
+      return normalize(await fetchJson(makeUrl(link),12000),platform);
+    });
+  });
   try{
-    for(var i=0;i<chain.length;i++){
+    for(var i=0;i<attempts.length;i++){
       setStatus("识别为"+platform.name+"，正在解析："+esc(link)
-        +(i>0?"<br>（换接口重试 "+i+"/"+(chain.length-1)+"）":""),"",true);
+        +(i>0?"<br>（换线路重试 "+i+"/"+(attempts.length-1)+"）":""),"",true);
       try{
-        var json=await fetchJson(chain[i](link),12000);
-        var data=normalize(json,platform);
+        var data=await attempts[i]();
         if(data){
           render(data);
           setStatus("解析成功，点下面的「下载到相册」。","ok");
           return;
         }
-      }catch(e){/* 换下一个接口 */}
+      }catch(e){/* 换下一条线路 */}
     }
     setStatus(platform.name+"解析失败，实际传给接口的链接是："+esc(link)
       +"<br>"+(FAIL_HINT[platform.id]||"稍后再试一次。"),"err");
@@ -611,6 +783,9 @@ function render(d){
     addBtn("全部 "+d.images.length+" 张存到相册","",
       d.images.map(function(src,i){return {url:src,filename:base+"-"+(i+1)+".jpg"}}),!d.videoUrl);
   }
+  (d.liveUrls||[]).forEach(function(u,i){
+    addBtn("实况视频"+(d.liveUrls.length>1?" "+(i+1):"")+"存到相册","",[{url:u,filename:base+"-live"+(i+1)+".mp4"}],false);
+  });
   if(d.musicUrl)addBtn("提取音频 MP3",d.musicTitle,[{url:d.musicUrl,filename:base+".mp3"}],false,"download");
   if(d.cover)addBtn("封面存到相册","",[{url:d.cover,filename:base+"-cover.jpg"}],false);
   $("saveHint").style.display=(d.videoUrl||d.images.length)?"block":"none";
