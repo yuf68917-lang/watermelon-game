@@ -45,7 +45,9 @@ button:disabled{opacity:.55;cursor:default}
 .btn-main{flex:1.2;background:var(--accent);color:var(--accent-ink)}
 .btn-main:active,.btn-ghost:active{transform:scale(.985)}
 .hint{font-size:13px;color:var(--sub);line-height:1.6;margin:10px 2px 0}
-.status{font-size:14px;line-height:1.6;margin-top:12px;display:none}
+.status{font-size:14px;line-height:1.6;margin-top:12px;display:none;word-break:break-all}
+.retry{display:none;width:100%;margin-top:10px}
+.retry.show{display:inline-flex}
 .status.show{display:block}
 .status.err{color:var(--err)}
 .status.ok{color:var(--ok)}
@@ -97,6 +99,7 @@ svg.ic{width:19px;height:19px;flex:none}
       placeholder="点这里长按粘贴链接，粘贴后自动解析&#10;带文案也行，例如 v.douyin.com、xhslink.com、vm.tiktok.com 短链"></textarea>
     <p class="hint">先在 App 里「分享 → 复制链接」，回来长按上面输入框点「粘贴」，粘贴后自动解析，不用再点按钮。整段分享文案、完整视频链接都支持，图文帖子能解析出图片。</p>
     <p class="status" id="status" role="status" aria-live="polite"></p>
+    <button type="button" class="btn-ghost retry" id="retryBtn">重新解析</button>
   </section>
 
   <section class="card" id="result" aria-label="解析结果">
@@ -171,12 +174,46 @@ function platformOf(url){
   }
   return null;
 }
+/* 短链域名：路径只有一段（小红书 xhslink 是两段），后面的都是分享文案尾巴，必须切掉。
+   整段文案传给解析接口会返回空数据，这是抖音解析失败的真因。 */
+var SHORT_HOSTS={"v.douyin.com":1,"vm.tiktok.com":1,"vt.tiktok.com":1,
+  "b23.tv":1,"t.cn":1,"v.kuaishou.com":1,"ksurl.cn":1};
+var SHORT_HOSTS_2={"xhslink.com":1,"xhslink.cn":1};
+function cleanUrl(rawUrl){
+  var u;
+  try{u=new URL(rawUrl)}catch(e){return rawUrl}
+  var host=u.hostname.toLowerCase();
+  var segs=u.pathname.split("/").filter(function(s){return s});
+  if(SHORT_HOSTS[host]&&segs.length>=1)
+    return u.origin+"/"+segs[0].replace(/[.,;:!?]+$/,"")+"/";
+  if(SHORT_HOSTS_2[host]&&segs.length>=1)
+    return u.origin+"/"+segs.slice(0,2).join("/")+"/";
+  u.hash="";
+  u.pathname=u.pathname.replace(/[.,;:!?]+$/,"");
+  if(host.indexOf("xiaohongshu.com")!==-1||host.indexOf("rednote.com")!==-1){
+    /* 小红书完整链接靠 xsec_token 才能打开，查询串原样保留 */
+  }else if(host.indexOf("bilibili.com")!==-1){
+    var p=u.searchParams.get("p");
+    u.search=p?"?p="+encodeURIComponent(p):"";
+  }else if(host.indexOf("weibo.")!==-1){
+    /* 微博视频链接靠 fid 参数，保留查询串 */
+  }else{
+    u.search="";
+  }
+  return u.toString();
+}
 function extractLink(text){
   if(!text)return null;
-  var matches=String(text).match(/https?:\/\/[^\s<>"'，。；、）】]+/gi)||[];
+  /* 只认 ASCII 的 URL 字符：粘连在链接后面的中文文案、换行后的尾巴都会在这里断开 */
+  var matches=String(text).match(/https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&()*+,;=%]+/gi)||[];
+  if(!matches.length){
+    /* 没带 https:// 的短链也认 */
+    var bare=String(text).match(/(?:v\.douyin\.com|vm\.tiktok\.com|vt\.tiktok\.com|xhslink\.(?:com|cn)|b23\.tv|v\.kuaishou\.com|t\.cn)\/[A-Za-z0-9\-._~:\/?#\[\]@!$&()*+,;=%]+/gi)||[];
+    matches=bare.map(function(m){return "https://"+m});
+  }
   var first=null;
   for(var i=0;i<matches.length;i++){
-    var u=matches[i].replace(/[.,;:!?]+$/,"");
+    var u=cleanUrl(matches[i].replace(/[.,;:!?)\]]+$/,""));
     if(!first)first=u;
     var p=platformOf(u);
     if(p)return {url:u,platform:p};
@@ -190,45 +227,49 @@ function api(url){return function(link){return url+encodeURIComponent(link)}}
 function viaProxy(url){return function(link){
   return "https://corsproxy.link/?url="+encodeURIComponent(url+encodeURIComponent(link))}}
 var AGG="https://api.bugpk.com/api/short_videos?url=";
+/* bugpk 的接口不带 CORS 头，浏览器直连必被拦，全部走代理转发；
+   素颜接口带 CORS * 可直连，再加一层代理版作网络被拦时的备用 */
 var CHAINS={
   tiktok:[
     api("https://www.tikwm.com/api/?hd=1&url="),
-    api(AGG)
+    viaProxy(AGG)
   ],
   douyin:[
     api("https://api.suyanw.cn/api/douyin.php?url="),
-    api(AGG),
-    api("https://api.bugpk.com/api/douyin?url=")
+    viaProxy("https://api.suyanw.cn/api/douyin.php?url="),
+    viaProxy("https://api.bugpk.com/api/douyin?url="),
+    viaProxy(AGG)
   ],
   xhs:[
-    api("https://api.bugpk.com/api/xhsjx?url="),
-    api(AGG),
+    viaProxy("https://api.bugpk.com/api/xhsjx?url="),
+    viaProxy(AGG),
     api("https://api.suyanw.cn/api/xhs.php?url=")
   ],
   kuaishou:[
-    api(AGG),
+    viaProxy(AGG),
     viaProxy("https://api.bugpk.com/api/ksjx?url="),
     api("https://api.suyanw.cn/api/kuaishou.php?url=")
   ],
   bilibili:[
-    api("https://api.bugpk.com/api/bilibili?url="),
-    api(AGG)
+    viaProxy("https://api.bugpk.com/api/bilibili?url="),
+    viaProxy(AGG)
   ],
   weibo:[
-    api("https://api.bugpk.com/api/weibo?url="),
-    api(AGG)
+    viaProxy("https://api.bugpk.com/api/weibo?url="),
+    viaProxy(AGG)
   ]
 };
 
 function str(v){return typeof v==="string"&&v?v:""}
+function httpUrl(v){return typeof v==="string"&&/^https?:\/\//i.test(v)?v:""}
 function imgList(d){
   var raw=d.images||d.pics||d.image_list||d.imgs||d.photos||[];
   if(!Array.isArray(raw))return [];
   var out=[];
   raw.forEach(function(it){
-    if(typeof it==="string"&&it)out.push(it);
+    if(httpUrl(it))out.push(it);
     else if(it&&typeof it==="object"){
-      var u=str(it.url)||str(it.src)||str(it.link);
+      var u=httpUrl(it.url)||httpUrl(it.src)||httpUrl(it.link);
       if(u)out.push(u);
     }
   });
@@ -250,27 +291,27 @@ function normalize(json,platform){
     avatar=str(a.avatar)||str(a.avatar_url);
   }
   if(!authorName)authorName=str(d.auther)||str(d.author_name)||str(d.nickname);
-  if(!avatar)avatar=str(d.avatar);
+  avatar=httpUrl(avatar)||httpUrl(d.avatar);
   if(!authorId&&d.uid!=null)authorId=String(d.uid);
 
   var images=imgList(d);
   var isImagePost=(d.type==="image"||d.type==="images"||d.type==="note")&&images.length>0;
-  var videoUrl=isImagePost?"":(str(d.hdplay)||str(d.url)||str(d.play)||str(d.video_url)||str(d.download_url)||str(d.video));
+  var videoUrl=isImagePost?"":(httpUrl(d.hdplay)||httpUrl(d.url)||httpUrl(d.play)||httpUrl(d.video_url)||httpUrl(d.download_url)||httpUrl(d.video));
   var backups=[];
   var seen={};
   function addBackup(label,url,note){
-    if(url&&url!==videoUrl&&!seen[url]){seen[url]=1;backups.push({label:label,url:url,note:note||""})}
+    if(httpUrl(url)&&url!==videoUrl&&!seen[url]){seen[url]=1;backups.push({label:label,url:url,note:note||""})}
   }
-  if(str(d.play)&&str(d.hdplay))addBackup("普通画质存到相册",d.play,fmtSize(d.size));
+  if(httpUrl(d.play)&&httpUrl(d.hdplay))addBackup("普通画质存到相册",d.play,fmtSize(d.size));
   if(Array.isArray(d.video_backup)){
     d.video_backup.forEach(function(b){
-      if(b&&typeof b==="object")addBackup((str(b.label)||str(b.quality)||"备用画质")+"存到相册",str(b.url),"");
+      if(b&&typeof b==="object")addBackup((str(b.label)||str(b.quality)||"备用画质")+"存到相册",httpUrl(b.url),"");
     });
   }
   var parts=[];
   if(Array.isArray(d.videos)&&d.videos.length>1){
     d.videos.forEach(function(v,i){
-      if(v&&typeof v==="object"&&str(v.url)){
+      if(v&&typeof v==="object"&&httpUrl(v.url)){
         parts.push({label:"P"+(i+1)+" 存到相册"+(str(v.title)?" · "+v.title:""),url:v.url,
           note:v.duration?fmtDur(v.duration):""});
       }
@@ -281,8 +322,9 @@ function normalize(json,platform){
   if(!videoUrl&&!images.length)return null;
 
   var musicUrl="",musicTitle="";
-  if(typeof d.music==="string")musicUrl=d.music;
-  else if(d.music&&typeof d.music==="object"){musicUrl=str(d.music.url);musicTitle=str(d.music.title)}
+  /* 素颜接口的 music.url 有时只是视频 ID 不是链接，不是 http 开头就不给 MP3 按钮 */
+  if(typeof d.music==="string")musicUrl=httpUrl(d.music);
+  else if(d.music&&typeof d.music==="object"){musicUrl=httpUrl(d.music.url);musicTitle=str(d.music.title)}
 
   var duration=d.duration||(Array.isArray(d.videos)&&d.videos[0]?d.videos[0].duration:0);
   return {
@@ -290,7 +332,7 @@ function normalize(json,platform){
     id:str(d.id)||(d.id!=null?String(d.id):""),
     title:str(d.title)||str(d.desc)||str(d.description),
     authorName:authorName,authorId:authorId,avatar:avatar,
-    cover:str(d.origin_cover)||str(d.cover)||str(d.pic)||str(d.thumbnail),
+    cover:httpUrl(d.origin_cover)||httpUrl(d.cover)||httpUrl(d.pic)||httpUrl(d.thumbnail),
     videoUrl:videoUrl,videoNote:fmtSize(d.hd_size||d.size)||str(d.quality),
     backups:backups.slice(0,4),parts:parts,
     images:images,musicUrl:musicUrl,musicTitle:musicTitle,
@@ -319,10 +361,12 @@ var FAIL_HINT={
 
 async function parse(raw){
   if(busy)return;
+  var retryBtn=$("retryBtn");
+  retryBtn.className="btn-ghost retry";
   var found=extractLink(raw);
-  if(!found){setStatus("没找到链接，把分享链接粘贴进来再点解析。","err");linkEl.focus();return}
+  if(!found){setStatus("没找到链接，把分享链接粘贴进来就会自动解析。","err");linkEl.focus();return}
   if(!found.platform){
-    setStatus("这个链接不在支持范围内。目前支持 TikTok、抖音、小红书、快手、B站、微博，检查一下是不是粘错了。","err");
+    setStatus("这个链接不在支持范围内："+esc(found.url)+"<br>目前支持 TikTok、抖音、小红书、快手、B站、微博，检查一下是不是粘错了。","err");
     return;
   }
   var platform=found.platform,link=found.url;
@@ -331,9 +375,10 @@ async function parse(raw){
   var chain=CHAINS[platform.id]||[];
   try{
     for(var i=0;i<chain.length;i++){
-      setStatus("识别为"+platform.name+"，正在解析…"+(i>0?"（换接口重试 "+i+"/"+(chain.length-1)+"）":""),"",true);
+      setStatus("识别为"+platform.name+"，正在解析："+esc(link)
+        +(i>0?"<br>（换接口重试 "+i+"/"+(chain.length-1)+"）":""),"",true);
       try{
-        var json=await fetchJson(chain[i](link),18000);
+        var json=await fetchJson(chain[i](link),12000);
         var data=normalize(json,platform);
         if(data){
           render(data);
@@ -342,11 +387,17 @@ async function parse(raw){
         }
       }catch(e){/* 换下一个接口 */}
     }
-    setStatus(platform.name+"解析失败。"+(FAIL_HINT[platform.id]||"稍后再试一次。"),"err");
+    setStatus(platform.name+"解析失败，实际传给接口的链接是："+esc(link)
+      +"<br>"+(FAIL_HINT[platform.id]||"稍后再试一次。"),"err");
+    retryBtn.className="btn-ghost retry show";
   }finally{
     busy=false;
   }
 }
+$("retryBtn").addEventListener("click",function(){
+  lastAutoUrl="";lastAutoAt=0;
+  parse(linkEl.value);
+});
 
 /* ---- 下载到相册：先把文件取下来，再弹系统分享菜单存相册 ---- */
 var dlBusy=false;
