@@ -1073,13 +1073,6 @@ function maybeAutoParse(fromPaste){
   linkEl.blur(); /* 收起键盘，直接看解析结果 */
   parse(linkEl.value);
 }
-/* 快捷指令入口：?u=编码后的分享文案，打开即自动解析（绕开主屏幕剪贴板限制） */
-(function(){
-  try{
-    var u=new URLSearchParams(location.search).get("u");
-    if(u){linkEl.value=u;setTimeout(function(){maybeAutoParse(true)},80);}
-  }catch(e){}
-})();
 linkEl.addEventListener("paste",function(){
   setTimeout(function(){maybeAutoParse(true)},60);
 });
