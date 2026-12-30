@@ -105,8 +105,9 @@ svg.ic{width:19px;height:19px;flex:none}
       placeholder="点这里长按粘贴链接，粘贴后自动解析&#10;带文案也行，例如 v.douyin.com、xhslink.com、vm.tiktok.com 短链"></textarea>
     <div class="row">
       <button type="button" class="btn-ghost" id="clearBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg>清空链接</button>
+      <button type="button" class="btn-main" id="pasteBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>一键粘贴</button>
     </div>
-    <p class="hint">先在 App 里「分享 → 复制链接」，回来长按上面输入框点「粘贴」，粘贴后自动解析，不用再点按钮。整段分享文案、完整视频链接都支持，图文帖子能解析出图片。下完一条点「清空链接」，直接粘贴下一条。</p>
+    <p class="hint">先在 App 里「分享 → 复制链接」，回来点「一键粘贴」自动解析。整段分享文案、完整视频链接都支持，图文帖子能解析出图片。下完一条点「清空链接」，再点「一键粘贴」下一条。</p>
     <p class="status" id="status" role="status" aria-live="polite"></p>
     <button type="button" class="btn-ghost retry" id="retryBtn">重新解析</button>
   </section>
@@ -686,6 +687,24 @@ async function parse(raw){
 $("retryBtn").addEventListener("click",function(){
   lastAutoUrl="";lastAutoAt=0;
   parse(linkEl.value);
+});
+/* 一键粘贴：读剪贴板填入并自动解析；iOS 可能弹一次允许粘贴，点允许即可 */
+$("pasteBtn").addEventListener("click",async function(){
+  try{
+    var text=await navigator.clipboard.readText();
+    if(text&&text.trim()){
+      linkEl.value=text.trim();
+      lastAutoUrl="";lastAutoAt=0;
+      parse(linkEl.value);
+    }else{
+      statusEl.className="status show err";
+      statusEl.textContent="剪贴板里没有内容，先去 App 复制链接再回来点一键粘贴。";
+    }
+  }catch(e){
+    linkEl.focus();
+    statusEl.className="status show err";
+    statusEl.textContent="没拿到剪贴板权限，长按输入框点「粘贴」也一样。";
+  }
 });
 /* 清空链接：输入框、结果卡、提示全部回到初始状态，方便粘贴下一条 */
 $("clearBtn").addEventListener("click",function(){
